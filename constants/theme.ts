@@ -9,10 +9,16 @@ export const Colors = {
   textMuted: '#64748B',
   border: '#475569',
   success: '#10B981',
+  securityGreen: '#34D399', // Security Green for trusted connections
   error: '#EF4444',
   warning: '#F59E0B',
+  warningAmber: '#FBBF24', // Warning Amber for filtered items
   glassBg: 'rgba(30, 41, 59, 0.8)',
   glassBlur: 'rgba(30, 41, 59, 0.6)',
+  // Persona colors
+  personalBlue: '#06B6D4', // Electric Cyan for Personal mode
+  businessGreen: '#34D399', // Security Green for Business mode
+  ghostAmber: '#FBBF24', // Warning Amber for Ghost mode
 };
 
 export const Spacing = {

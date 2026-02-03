@@ -18,6 +18,7 @@ import { useEffect, useRef, useState } from 'react';
 import * as Haptics from 'expo-haptics';
 import { useTextGeneration } from '@fastshot/ai';
 import { AIThinkingIndicator } from '@/components/ai/AIThinkingIndicator';
+import { PersonaToggle, Persona } from '@/components/PersonaToggle';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 
@@ -98,6 +99,7 @@ export default function CommandCenter() {
   const [searchQuery, setSearchQuery] = useState('');
   const [activities, setActivities] = useState(MOCK_ACTIVITIES);
   const [unreadCount, setUnreadCount] = useState(3);
+  const [activePersona, setActivePersona] = useState<Persona>('personal');
   const [selectedPriority, setSelectedPriority] = useState<Priority | 'all'>('all');
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [activeCallStatus, setActiveCallStatus] = useState<'none' | 'voice' | 'video'>('none');
@@ -358,6 +360,17 @@ export default function CommandCenter() {
             </Animated.View>
           )}
         </TouchableOpacity>
+      </View>
+
+      {/* Persona Toggle */}
+      <View style={styles.personaContainer}>
+        <PersonaToggle
+          activePersona={activePersona}
+          onToggle={(persona) => {
+            setActivePersona(persona);
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
+          }}
+        />
       </View>
 
       {/* Global Search */}
@@ -767,6 +780,68 @@ export default function CommandCenter() {
                 </Text>
               </View>
             </View>
+          </View>
+        </BlurView>
+
+        {/* Phase 5: Discovery Matrix & Smart Routing */}
+        <BlurView intensity={20} tint="dark" style={styles.glassCard}>
+          <View style={styles.cardHeader}>
+            <Text style={styles.cardTitle}>MISSION CONTROL</Text>
+            <Ionicons name="rocket" size={20} color={Colors.primary} />
+          </View>
+
+          <View style={styles.missionControlGrid}>
+            <TouchableOpacity
+              style={styles.missionControlButton}
+              onPress={() => {
+                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+                router.push('/smart-routing');
+              }}
+            >
+              <View style={[styles.missionControlIcon, { backgroundColor: Colors.primary + '20' }]}>
+                <Ionicons name="git-branch" size={24} color={Colors.primary} />
+              </View>
+              <Text style={styles.missionControlText}>Smart Routing</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.missionControlButton}
+              onPress={() => {
+                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+                router.push('/discovery-matrix');
+              }}
+            >
+              <View style={[styles.missionControlIcon, { backgroundColor: Colors.securityGreen + '20' }]}>
+                <Ionicons name="globe" size={24} color={Colors.securityGreen} />
+              </View>
+              <Text style={styles.missionControlText}>Discovery</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.missionControlButton}
+              onPress={() => {
+                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+                router.push('/privacy-firewall');
+              }}
+            >
+              <View style={[styles.missionControlIcon, { backgroundColor: Colors.warningAmber + '20' }]}>
+                <Ionicons name="shield-checkmark" size={24} color={Colors.warningAmber} />
+              </View>
+              <Text style={styles.missionControlText}>Privacy</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.missionControlButton}
+              onPress={() => {
+                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+                router.push('/ai-intelligence-reports');
+              }}
+            >
+              <View style={[styles.missionControlIcon, { backgroundColor: Colors.primary + '20' }]}>
+                <Ionicons name="analytics" size={24} color={Colors.primary} />
+              </View>
+              <Text style={styles.missionControlText}>AI Reports</Text>
+            </TouchableOpacity>
           </View>
         </BlurView>
 
@@ -1190,6 +1265,39 @@ const styles = StyleSheet.create({
     ...Typography.bodySmall,
     color: Colors.textSecondary,
     lineHeight: 20,
+  },
+  personaContainer: {
+    paddingHorizontal: Spacing.lg,
+    paddingVertical: Spacing.md,
+    alignItems: 'center',
+  },
+  missionControlGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: Spacing.sm,
+  },
+  missionControlButton: {
+    flex: 1,
+    minWidth: '47%',
+    alignItems: 'center',
+    padding: Spacing.md,
+    backgroundColor: Colors.surface,
+    borderRadius: BorderRadius.md,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    gap: Spacing.sm,
+  },
+  missionControlIcon: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  missionControlText: {
+    ...Typography.bodySmall,
+    color: Colors.text,
+    fontWeight: '600',
   },
   quickActions: {
     flexDirection: 'row',
