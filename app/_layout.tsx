@@ -22,6 +22,20 @@ export default function RootLayout() {
         <Stack.Screen name="voice-call/[id]" />
         <Stack.Screen name="video-call/[id]" />
         <Stack.Screen name="email/[id]" />
+        <Stack.Screen
+          name="incoming-call"
+          options={{
+            presentation: 'fullScreenModal',
+            animation: 'fade',
+          }}
+        />
+        <Stack.Screen
+          name="call-summary"
+          options={{
+            presentation: 'modal',
+            animation: 'slide_from_bottom',
+          }}
+        />
       </Stack>
     </SafeAreaProvider>
   );

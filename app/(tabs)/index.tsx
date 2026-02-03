@@ -6,6 +6,7 @@ import {
   TextInput,
   TouchableOpacity,
   Animated,
+  Dimensions,
 } from 'react-native';
 import { Colors, Spacing, Typography, BorderRadius } from '@/constants/theme';
 import { Ionicons } from '@expo/vector-icons';
@@ -14,14 +15,72 @@ import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
+import * as Haptics from 'expo-haptics';
+
+const { width: _SCREEN_WIDTH } = Dimensions.get('window');
+
+// Mock data for live activity indicators
+interface CommunicationActivity {
+  id: string;
+  type: 'call' | 'email' | 'chat';
+  handle: string;
+  status: 'active' | 'unread' | 'missed';
+  preview: string;
+  timestamp: Date;
+  callType?: 'voice' | 'video';
+}
+
+const MOCK_ACTIVITIES: CommunicationActivity[] = [
+  {
+    id: '1',
+    type: 'chat',
+    handle: '@AlexM',
+    status: 'unread',
+    preview: 'What do you think of the new color palette?',
+    timestamp: new Date(),
+  },
+  {
+    id: '2',
+    type: 'email',
+    handle: 'Client Meeting',
+    status: 'unread',
+    preview: 'Re: Q3 Strategy Call Notes',
+    timestamp: new Date(),
+  },
+  {
+    id: '3',
+    type: 'call',
+    handle: '@SarahJ',
+    status: 'missed',
+    preview: 'Missed video call',
+    timestamp: new Date(),
+    callType: 'video',
+  },
+];
 
 export default function CommandCenter() {
   const insets = useSafeAreaInsets();
   const [searchQuery, setSearchQuery] = useState('');
-  const pulseAnim = useRef(new Animated.Value(1)).current;
+  const [activities] = useState(MOCK_ACTIVITIES);
+  const [_hasActiveCall, _setHasActiveCall] = useState(false);
+  const [unreadCount, setUnreadCount] = useState(3);
 
+  // Animation refs
+  const pulseAnim = useRef(new Animated.Value(1)).current;
+  const glowAnim = useRef(new Animated.Value(0.3)).current;
+  const notificationPulse = useRef(new Animated.Value(1)).current;
+  const scanLineAnim = useRef(new Animated.Value(0)).current;
+
+  // Calculate unread counts
   useEffect(() => {
-    // Pulse animation for active avatar
+    const unread = activities.filter(
+      (a) => a.status === 'unread' || a.status === 'missed'
+    ).length;
+    setUnreadCount(unread);
+  }, [activities]);
+
+  // Pulse animation for active avatar
+  useEffect(() => {
     Animated.loop(
       Animated.sequence([
         Animated.timing(pulseAnim, {
@@ -36,17 +95,164 @@ export default function CommandCenter() {
         }),
       ])
     ).start();
+
+    // Glow animation for status indicators
+    Animated.loop(
+      Animated.sequence([
+        Animated.timing(glowAnim, {
+          toValue: 0.8,
+          duration: 800,
+          useNativeDriver: true,
+        }),
+        Animated.timing(glowAnim, {
+          toValue: 0.3,
+          duration: 800,
+          useNativeDriver: true,
+        }),
+      ])
+    ).start();
+
+    // Notification pulse
+    Animated.loop(
+      Animated.sequence([
+        Animated.timing(notificationPulse, {
+          toValue: 1.2,
+          duration: 600,
+          useNativeDriver: true,
+        }),
+        Animated.timing(notificationPulse, {
+          toValue: 1,
+          duration: 600,
+          useNativeDriver: true,
+        }),
+      ])
+    ).start();
+
+    // Scan line animation for futuristic effect
+    Animated.loop(
+      Animated.sequence([
+        Animated.timing(scanLineAnim, {
+          toValue: 1,
+          duration: 3000,
+          useNativeDriver: true,
+        }),
+        Animated.timing(scanLineAnim, {
+          toValue: 0,
+          duration: 0,
+          useNativeDriver: true,
+        }),
+      ])
+    ).start();
   }, []);
+
+  const handleQuickReply = () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    router.push('/ping/1');
+  };
+
+  const handleNotifications = () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    // Show notifications panel
+  };
+
+  const getActivityIcon = (activity: CommunicationActivity) => {
+    switch (activity.type) {
+      case 'call':
+        return activity.callType === 'video' ? 'videocam' : 'call';
+      case 'email':
+        return 'mail';
+      case 'chat':
+        return 'chatbubble';
+      default:
+        return 'notifications';
+    }
+  };
+
+  const getStatusColor = (status: string) => {
+    switch (status) {
+      case 'active':
+        return Colors.success;
+      case 'unread':
+        return Colors.primary;
+      case 'missed':
+        return Colors.error;
+      default:
+        return Colors.textMuted;
+    }
+  };
+
+  const navigateToActivity = (activity: CommunicationActivity) => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+
+    switch (activity.type) {
+      case 'chat':
+        router.push('/chat/1');
+        break;
+      case 'email':
+        router.push('/email/1');
+        break;
+      case 'call':
+        if (activity.status === 'missed') {
+          router.push(
+            activity.callType === 'video' ? '/video-call/new' : '/voice-call/new'
+          );
+        }
+        break;
+    }
+  };
+
+  const simulateIncomingCall = () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
+    router.push({
+      pathname: '/incoming-call',
+      params: {
+        handle: '@SarahJ',
+        name: 'Sarah Johnson',
+        type: 'video',
+      },
+    });
+  };
 
   return (
     <View style={[styles.container, { paddingTop: insets.top }]}>
       <StatusBar style="light" />
 
+      {/* Scan line effect */}
+      <Animated.View
+        style={[
+          styles.scanLine,
+          {
+            transform: [
+              {
+                translateY: scanLineAnim.interpolate({
+                  inputRange: [0, 1],
+                  outputRange: [-100, 800],
+                }),
+              },
+            ],
+            opacity: scanLineAnim.interpolate({
+              inputRange: [0, 0.1, 0.9, 1],
+              outputRange: [0, 0.3, 0.3, 0],
+            }),
+          },
+        ]}
+      />
+
       {/* Header */}
       <View style={styles.header}>
         <Text style={styles.title}>Command Center</Text>
-        <TouchableOpacity>
+        <TouchableOpacity onPress={handleNotifications} style={styles.notificationButton}>
           <Ionicons name="notifications-outline" size={24} color={Colors.text} />
+          {unreadCount > 0 && (
+            <Animated.View
+              style={[
+                styles.notificationBadge,
+                { transform: [{ scale: notificationPulse }] },
+              ]}
+            >
+              <Text style={styles.notificationBadgeText}>{unreadCount}</Text>
+            </Animated.View>
+          )}
         </TouchableOpacity>
       </View>
 
@@ -63,6 +269,61 @@ export default function CommandCenter() {
       </View>
 
       <ScrollView style={styles.content} showsVerticalScrollIndicator={false}>
+        {/* Active Communications Status */}
+        <BlurView intensity={20} tint="dark" style={styles.glassCard}>
+          <View style={styles.cardHeader}>
+            <View style={styles.cardTitleRow}>
+              <Animated.View
+                style={[
+                  styles.statusDot,
+                  {
+                    backgroundColor: Colors.primary,
+                    opacity: glowAnim,
+                  },
+                ]}
+              />
+              <Text style={styles.cardTitle}>COMMUNICATION STATUS</Text>
+            </View>
+            <TouchableOpacity onPress={simulateIncomingCall}>
+              <Ionicons name="add-circle" size={24} color={Colors.primary} />
+            </TouchableOpacity>
+          </View>
+
+          <View style={styles.statusGrid}>
+            <View style={styles.statusItem}>
+              <View style={[styles.statusIcon, { backgroundColor: Colors.success + '20' }]}>
+                <Ionicons name="checkmark-circle" size={24} color={Colors.success} />
+              </View>
+              <Text style={styles.statusValue}>Online</Text>
+              <Text style={styles.statusLabel}>Status</Text>
+            </View>
+
+            <View style={styles.statusItem}>
+              <Animated.View
+                style={[
+                  styles.statusIcon,
+                  {
+                    backgroundColor: Colors.primary + '20',
+                    transform: [{ scale: unreadCount > 0 ? notificationPulse : 1 }],
+                  },
+                ]}
+              >
+                <Ionicons name="mail-unread" size={24} color={Colors.primary} />
+              </Animated.View>
+              <Text style={styles.statusValue}>{unreadCount}</Text>
+              <Text style={styles.statusLabel}>Unread</Text>
+            </View>
+
+            <View style={styles.statusItem}>
+              <View style={[styles.statusIcon, { backgroundColor: Colors.error + '20' }]}>
+                <Ionicons name="call" size={24} color={Colors.error} />
+              </View>
+              <Text style={styles.statusValue}>1</Text>
+              <Text style={styles.statusLabel}>Missed</Text>
+            </View>
+          </View>
+        </BlurView>
+
         {/* Latest Ping - Glassmorphism Card */}
         <BlurView intensity={20} tint="dark" style={styles.glassCard}>
           <View style={styles.cardHeader}>
@@ -80,64 +341,90 @@ export default function CommandCenter() {
               <View style={styles.avatar}>
                 <Ionicons name="person" size={24} color={Colors.primary} />
               </View>
+              <Animated.View
+                style={[
+                  styles.onlineIndicator,
+                  { opacity: glowAnim },
+                ]}
+              />
             </View>
             <View style={styles.pingInfo}>
               <Text style={styles.handleText}>@SarahJ</Text>
               <Text style={styles.pingMessage}>Project sync in 5m? ⚡</Text>
             </View>
-            <TouchableOpacity style={styles.quickReply}>
+            <TouchableOpacity style={styles.quickReply} onPress={handleQuickReply}>
               <Text style={styles.quickReplyText}>Quick Reply</Text>
             </TouchableOpacity>
           </TouchableOpacity>
         </BlurView>
 
-        {/* Recent Activity */}
+        {/* Recent Activity with Live Indicators */}
         <BlurView intensity={20} tint="dark" style={styles.glassCard}>
           <View style={styles.cardHeader}>
             <Text style={styles.cardTitle}>RECENT ACTIVITY</Text>
           </View>
 
-          <TouchableOpacity
-            style={styles.activityItem}
-            onPress={() => router.push('/chat/1')}
-          >
-            <View style={styles.activityIcon}>
-              <Ionicons name="chatbubble" size={20} color={Colors.primary} />
-            </View>
-            <View style={styles.activityContent}>
-              <Text style={styles.activityHandle}>@AlexM</Text>
-              <Text style={styles.activityText}>Did you see the new design mockups?</Text>
-            </View>
-            <Text style={styles.activityTime}>Yesterday</Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={styles.activityItem}
-            onPress={() => router.push('/email/1')}
-          >
-            <View style={styles.activityIcon}>
-              <Ionicons name="mail" size={20} color={Colors.primary} />
-            </View>
-            <View style={styles.activityContent}>
-              <Text style={styles.activityHandle}>Client Meeting</Text>
-              <Text style={styles.activityText}>Re: Q3 Strategy Call Notes</Text>
-            </View>
-            <Text style={styles.activityTime}>9:00 AM</Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={styles.activityItem}
-            onPress={() => router.push('/post/1')}
-          >
-            <View style={styles.activityIcon}>
-              <Ionicons name="megaphone" size={20} color={Colors.primary} />
-            </View>
-            <View style={styles.activityContent}>
-              <Text style={styles.activityHandle}>@TechNews</Text>
-              <Text style={styles.activityText}>The software to brol hype reboot the...</Text>
-            </View>
-            <Text style={styles.activityTime}>Now</Text>
-          </TouchableOpacity>
+          {activities.map((activity) => (
+            <TouchableOpacity
+              key={activity.id}
+              style={styles.activityItem}
+              onPress={() => navigateToActivity(activity)}
+            >
+              <View style={styles.activityIconContainer}>
+                <Animated.View
+                  style={[
+                    styles.activityGlow,
+                    {
+                      backgroundColor: getStatusColor(activity.status),
+                      opacity: activity.status !== 'active' ? 0 : glowAnim,
+                    },
+                  ]}
+                />
+                <View
+                  style={[
+                    styles.activityIcon,
+                    activity.status === 'unread' && styles.activityIconUnread,
+                    activity.status === 'missed' && styles.activityIconMissed,
+                  ]}
+                >
+                  <Ionicons
+                    name={getActivityIcon(activity)}
+                    size={20}
+                    color={
+                      activity.status === 'unread'
+                        ? Colors.primary
+                        : activity.status === 'missed'
+                        ? Colors.error
+                        : Colors.primary
+                    }
+                  />
+                </View>
+                {(activity.status === 'unread' || activity.status === 'missed') && (
+                  <Animated.View
+                    style={[
+                      styles.unreadDot,
+                      {
+                        backgroundColor: getStatusColor(activity.status),
+                        transform: [{ scale: notificationPulse }],
+                      },
+                    ]}
+                  />
+                )}
+              </View>
+              <View style={styles.activityContent}>
+                <Text style={styles.activityHandle}>{activity.handle}</Text>
+                <Text style={styles.activityText} numberOfLines={1}>
+                  {activity.preview}
+                </Text>
+              </View>
+              <Text style={styles.activityTime}>
+                {activity.timestamp.toLocaleTimeString('en-US', {
+                  hour: 'numeric',
+                  minute: '2-digit',
+                })}
+              </Text>
+            </TouchableOpacity>
+          ))}
         </BlurView>
 
         {/* Handle Stream Preview */}
@@ -170,7 +457,9 @@ export default function CommandCenter() {
             style={styles.quickActionButton}
             onPress={() => router.push('/(tabs)/chats')}
           >
-            <Ionicons name="chatbubbles-outline" size={24} color={Colors.primary} />
+            <View style={styles.quickActionIconContainer}>
+              <Ionicons name="chatbubbles-outline" size={24} color={Colors.primary} />
+            </View>
             <Text style={styles.quickActionText}>New Chat</Text>
           </TouchableOpacity>
 
@@ -178,7 +467,9 @@ export default function CommandCenter() {
             style={styles.quickActionButton}
             onPress={() => router.push('/voice-call/new')}
           >
-            <Ionicons name="call-outline" size={24} color={Colors.primary} />
+            <View style={styles.quickActionIconContainer}>
+              <Ionicons name="call-outline" size={24} color={Colors.primary} />
+            </View>
             <Text style={styles.quickActionText}>Voice Call</Text>
           </TouchableOpacity>
 
@@ -186,7 +477,9 @@ export default function CommandCenter() {
             style={styles.quickActionButton}
             onPress={() => router.push('/video-call/new')}
           >
-            <Ionicons name="videocam-outline" size={24} color={Colors.primary} />
+            <View style={styles.quickActionIconContainer}>
+              <Ionicons name="videocam-outline" size={24} color={Colors.primary} />
+            </View>
             <Text style={styles.quickActionText}>Video Call</Text>
           </TouchableOpacity>
         </View>
@@ -202,6 +495,18 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: Colors.background,
   },
+  scanLine: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    height: 2,
+    backgroundColor: Colors.primary,
+    shadowColor: Colors.primary,
+    shadowOffset: { width: 0, height: 0 },
+    shadowOpacity: 1,
+    shadowRadius: 10,
+    zIndex: 100,
+  },
   header: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -212,6 +517,26 @@ const styles = StyleSheet.create({
   title: {
     ...Typography.h1,
     color: Colors.text,
+  },
+  notificationButton: {
+    position: 'relative',
+  },
+  notificationBadge: {
+    position: 'absolute',
+    top: -4,
+    right: -4,
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    backgroundColor: Colors.error,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  notificationBadgeText: {
+    ...Typography.caption,
+    fontSize: 10,
+    color: Colors.text,
+    fontWeight: '700',
   },
   searchContainer: {
     flexDirection: 'row',
@@ -252,11 +577,45 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginBottom: Spacing.md,
   },
+  cardTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
+  },
+  statusDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+  },
   cardTitle: {
     ...Typography.caption,
     color: Colors.primary,
     fontWeight: '700',
     letterSpacing: 1.5,
+  },
+  statusGrid: {
+    flexDirection: 'row',
+    justifyContent: 'space-around',
+  },
+  statusItem: {
+    alignItems: 'center',
+    gap: Spacing.xs,
+  },
+  statusIcon: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  statusValue: {
+    ...Typography.body,
+    color: Colors.text,
+    fontWeight: '600',
+  },
+  statusLabel: {
+    ...Typography.caption,
+    color: Colors.textMuted,
   },
   pingContent: {
     flexDirection: 'row',
@@ -283,6 +642,17 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     borderWidth: 2,
     borderColor: Colors.primary,
+  },
+  onlineIndicator: {
+    position: 'absolute',
+    bottom: 2,
+    right: 2,
+    width: 14,
+    height: 14,
+    borderRadius: 7,
+    backgroundColor: Colors.success,
+    borderWidth: 2,
+    borderColor: Colors.background,
   },
   pingInfo: {
     flex: 1,
@@ -315,6 +685,18 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: Colors.border,
   },
+  activityIconContainer: {
+    position: 'relative',
+    marginRight: Spacing.md,
+  },
+  activityGlow: {
+    position: 'absolute',
+    width: 50,
+    height: 50,
+    borderRadius: 25,
+    top: -5,
+    left: -5,
+  },
   activityIcon: {
     width: 40,
     height: 40,
@@ -322,7 +704,26 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.surfaceLight,
     justifyContent: 'center',
     alignItems: 'center',
-    marginRight: Spacing.md,
+  },
+  activityIconUnread: {
+    backgroundColor: Colors.primary + '20',
+    borderWidth: 1,
+    borderColor: Colors.primary + '40',
+  },
+  activityIconMissed: {
+    backgroundColor: Colors.error + '20',
+    borderWidth: 1,
+    borderColor: Colors.error + '40',
+  },
+  unreadDot: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    borderWidth: 2,
+    borderColor: Colors.background,
   },
   activityContent: {
     flex: 1,
@@ -385,9 +786,19 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     padding: Spacing.md,
   },
+  quickActionIconContainer: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    backgroundColor: Colors.surface,
+    justifyContent: 'center',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: Colors.primary + '40',
+    marginBottom: Spacing.xs,
+  },
   quickActionText: {
     ...Typography.caption,
     color: Colors.textSecondary,
-    marginTop: Spacing.xs,
   },
 });
