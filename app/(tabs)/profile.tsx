@@ -118,6 +118,30 @@ export default function Profile() {
           </TouchableOpacity>
         </View>
 
+        {/* AI Tools */}
+        <View style={styles.section}>
+          <Text style={styles.sectionTitle}>AI POWER-UPS</Text>
+
+          <TouchableOpacity
+            style={styles.aiToolCard}
+            onPress={() => router.push('/ai-assets')}
+          >
+            <View style={styles.aiToolIconContainer}>
+              <Ionicons name="sparkles" size={24} color={Colors.primary} />
+            </View>
+            <View style={styles.aiToolContent}>
+              <Text style={styles.aiToolTitle}>AI Asset Generator</Text>
+              <Text style={styles.aiToolDescription}>
+                Create unique avatars and backgrounds with AI
+              </Text>
+            </View>
+            <View style={styles.aiToolBadge}>
+              <Text style={styles.aiToolBadgeText}>NEW</Text>
+            </View>
+            <Ionicons name="chevron-forward" size={20} color={Colors.textMuted} />
+          </TouchableOpacity>
+        </View>
+
         {/* Settings */}
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>SETTINGS</Text>
@@ -162,6 +186,51 @@ export default function Profile() {
 }
 
 const styles = StyleSheet.create({
+  aiToolCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: Colors.surface,
+    padding: Spacing.md,
+    borderRadius: BorderRadius.md,
+    marginBottom: Spacing.sm,
+    borderWidth: 1,
+    borderColor: Colors.primary + '40',
+  },
+  aiToolIconContainer: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: Colors.primary + '20',
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginRight: Spacing.md,
+  },
+  aiToolContent: {
+    flex: 1,
+  },
+  aiToolTitle: {
+    ...Typography.body,
+    color: Colors.text,
+    fontWeight: '600',
+    marginBottom: 2,
+  },
+  aiToolDescription: {
+    ...Typography.caption,
+    color: Colors.textSecondary,
+  },
+  aiToolBadge: {
+    backgroundColor: Colors.primary,
+    paddingHorizontal: Spacing.sm,
+    paddingVertical: 2,
+    borderRadius: BorderRadius.sm,
+    marginRight: Spacing.sm,
+  },
+  aiToolBadgeText: {
+    ...Typography.caption,
+    fontSize: 10,
+    color: Colors.background,
+    fontWeight: '700',
+  },
   container: {
     flex: 1,
     backgroundColor: Colors.background,

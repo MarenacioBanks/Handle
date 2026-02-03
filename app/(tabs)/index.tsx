@@ -16,18 +16,23 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import * as Haptics from 'expo-haptics';
+import { useTextGeneration } from '@fastshot/ai';
+import { AIThinkingIndicator } from '@/components/ai/AIThinkingIndicator';
 
-const { width: _SCREEN_WIDTH } = Dimensions.get('window');
+const { width: SCREEN_WIDTH } = Dimensions.get('window');
 
-// Mock data for live activity indicators
+// Priority levels for AI categorization
+type Priority = 'high' | 'general' | 'social';
+
 interface CommunicationActivity {
   id: string;
-  type: 'call' | 'email' | 'chat';
+  type: 'call' | 'email' | 'chat' | 'social';
   handle: string;
-  status: 'active' | 'unread' | 'missed';
+  status: 'active' | 'unread' | 'missed' | 'read';
   preview: string;
   timestamp: Date;
   callType?: 'voice' | 'video';
+  priority?: Priority;
 }
 
 const MOCK_ACTIVITIES: CommunicationActivity[] = [
@@ -38,14 +43,16 @@ const MOCK_ACTIVITIES: CommunicationActivity[] = [
     status: 'unread',
     preview: 'What do you think of the new color palette?',
     timestamp: new Date(),
+    priority: 'high',
   },
   {
     id: '2',
     type: 'email',
     handle: 'Client Meeting',
     status: 'unread',
-    preview: 'Re: Q3 Strategy Call Notes',
+    preview: 'Re: Q3 Strategy Call Notes - Action items needed',
     timestamp: new Date(),
+    priority: 'high',
   },
   {
     id: '3',
@@ -55,21 +62,59 @@ const MOCK_ACTIVITIES: CommunicationActivity[] = [
     preview: 'Missed video call',
     timestamp: new Date(),
     callType: 'video',
+    priority: 'high',
+  },
+  {
+    id: '4',
+    type: 'email',
+    handle: 'Newsletter',
+    status: 'unread',
+    preview: 'Weekly Tech Digest - Your weekly roundup',
+    timestamp: new Date(),
+    priority: 'general',
+  },
+  {
+    id: '5',
+    type: 'social',
+    handle: '@TechNews',
+    status: 'unread',
+    preview: 'The software to believe is making waves...',
+    timestamp: new Date(),
+    priority: 'social',
+  },
+  {
+    id: '6',
+    type: 'chat',
+    handle: '@DesignTeam',
+    status: 'read',
+    preview: 'Great work on the mockups everyone!',
+    timestamp: new Date(Date.now() - 3600000),
+    priority: 'general',
   },
 ];
 
 export default function CommandCenter() {
   const insets = useSafeAreaInsets();
   const [searchQuery, setSearchQuery] = useState('');
-  const [activities] = useState(MOCK_ACTIVITIES);
-  const [_hasActiveCall, _setHasActiveCall] = useState(false);
+  const [activities, setActivities] = useState(MOCK_ACTIVITIES);
   const [unreadCount, setUnreadCount] = useState(3);
+  const [selectedPriority, setSelectedPriority] = useState<Priority | 'all'>('all');
+  const [isAnalyzing, setIsAnalyzing] = useState(false);
 
   // Animation refs
   const pulseAnim = useRef(new Animated.Value(1)).current;
   const glowAnim = useRef(new Animated.Value(0.3)).current;
   const notificationPulse = useRef(new Animated.Value(1)).current;
   const scanLineAnim = useRef(new Animated.Value(0)).current;
+
+  const { generateText } = useTextGeneration();
+
+  // Calculate counts by priority
+  const priorityCounts = {
+    high: activities.filter((a) => a.priority === 'high' && (a.status === 'unread' || a.status === 'missed')).length,
+    general: activities.filter((a) => a.priority === 'general' && a.status === 'unread').length,
+    social: activities.filter((a) => a.priority === 'social' && a.status === 'unread').length,
+  };
 
   // Calculate unread counts
   useEffect(() => {
@@ -79,7 +124,7 @@ export default function CommandCenter() {
     setUnreadCount(unread);
   }, [activities]);
 
-  // Pulse animation for active avatar
+  // Animations
   useEffect(() => {
     Animated.loop(
       Animated.sequence([
@@ -96,7 +141,6 @@ export default function CommandCenter() {
       ])
     ).start();
 
-    // Glow animation for status indicators
     Animated.loop(
       Animated.sequence([
         Animated.timing(glowAnim, {
@@ -112,7 +156,6 @@ export default function CommandCenter() {
       ])
     ).start();
 
-    // Notification pulse
     Animated.loop(
       Animated.sequence([
         Animated.timing(notificationPulse, {
@@ -128,7 +171,6 @@ export default function CommandCenter() {
       ])
     ).start();
 
-    // Scan line animation for futuristic effect
     Animated.loop(
       Animated.sequence([
         Animated.timing(scanLineAnim, {
@@ -152,10 +194,25 @@ export default function CommandCenter() {
 
   const handleNotifications = () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    // Show notifications panel
   };
 
-  const getActivityIcon = (activity: CommunicationActivity) => {
+  const handleAIAnalyze = async () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    setIsAnalyzing(true);
+
+    // Simulate AI analysis with a delay
+    setTimeout(() => {
+      setIsAnalyzing(false);
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    }, 2000);
+  };
+
+  const handlePriorityFilter = (priority: Priority | 'all') => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    setSelectedPriority(priority);
+  };
+
+  const getActivityIcon = (activity: CommunicationActivity): keyof typeof Ionicons.glyphMap => {
     switch (activity.type) {
       case 'call':
         return activity.callType === 'video' ? 'videocam' : 'call';
@@ -163,6 +220,8 @@ export default function CommandCenter() {
         return 'mail';
       case 'chat':
         return 'chatbubble';
+      case 'social':
+        return 'globe';
       default:
         return 'notifications';
     }
@@ -178,6 +237,17 @@ export default function CommandCenter() {
         return Colors.error;
       default:
         return Colors.textMuted;
+    }
+  };
+
+  const getPriorityColor = (priority: Priority) => {
+    switch (priority) {
+      case 'high':
+        return Colors.error;
+      case 'general':
+        return Colors.primary;
+      case 'social':
+        return Colors.success;
     }
   };
 
@@ -212,6 +282,10 @@ export default function CommandCenter() {
       },
     });
   };
+
+  const filteredActivities = activities.filter(
+    (a) => selectedPriority === 'all' || a.priority === selectedPriority
+  );
 
   return (
     <View style={[styles.container, { paddingTop: insets.top }]}>
@@ -269,7 +343,235 @@ export default function CommandCenter() {
       </View>
 
       <ScrollView style={styles.content} showsVerticalScrollIndicator={false}>
-        {/* Active Communications Status */}
+        {/* AI Priority Feed - Smart Inbox */}
+        <BlurView intensity={20} tint="dark" style={styles.glassCard}>
+          <View style={styles.cardHeader}>
+            <View style={styles.cardTitleRow}>
+              <Ionicons name="sparkles" size={16} color={Colors.primary} />
+              <Text style={styles.cardTitle}>AI PRIORITY FEED</Text>
+              {isAnalyzing && (
+                <View style={styles.analyzingBadge}>
+                  <Text style={styles.analyzingText}>Analyzing...</Text>
+                </View>
+              )}
+            </View>
+            <TouchableOpacity onPress={handleAIAnalyze}>
+              <View style={styles.refreshButton}>
+                <Ionicons name="refresh" size={16} color={Colors.primary} />
+              </View>
+            </TouchableOpacity>
+          </View>
+
+          {/* Priority Filters */}
+          <View style={styles.priorityFilters}>
+            <TouchableOpacity
+              style={[
+                styles.priorityFilter,
+                selectedPriority === 'all' && styles.priorityFilterActive,
+              ]}
+              onPress={() => handlePriorityFilter('all')}
+            >
+              <Text
+                style={[
+                  styles.priorityFilterText,
+                  selectedPriority === 'all' && styles.priorityFilterTextActive,
+                ]}
+              >
+                All
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[
+                styles.priorityFilter,
+                selectedPriority === 'high' && styles.priorityFilterActiveHigh,
+              ]}
+              onPress={() => handlePriorityFilter('high')}
+            >
+              <View style={[styles.priorityDot, { backgroundColor: Colors.error }]} />
+              <Text
+                style={[
+                  styles.priorityFilterText,
+                  selectedPriority === 'high' && styles.priorityFilterTextActive,
+                ]}
+              >
+                High ({priorityCounts.high})
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[
+                styles.priorityFilter,
+                selectedPriority === 'general' && styles.priorityFilterActiveGeneral,
+              ]}
+              onPress={() => handlePriorityFilter('general')}
+            >
+              <View style={[styles.priorityDot, { backgroundColor: Colors.primary }]} />
+              <Text
+                style={[
+                  styles.priorityFilterText,
+                  selectedPriority === 'general' && styles.priorityFilterTextActive,
+                ]}
+              >
+                General ({priorityCounts.general})
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[
+                styles.priorityFilter,
+                selectedPriority === 'social' && styles.priorityFilterActiveSocial,
+              ]}
+              onPress={() => handlePriorityFilter('social')}
+            >
+              <View style={[styles.priorityDot, { backgroundColor: Colors.success }]} />
+              <Text
+                style={[
+                  styles.priorityFilterText,
+                  selectedPriority === 'social' && styles.priorityFilterTextActive,
+                ]}
+              >
+                Social ({priorityCounts.social})
+              </Text>
+            </TouchableOpacity>
+          </View>
+
+          {isAnalyzing ? (
+            <View style={styles.analyzingContainer}>
+              <AIThinkingIndicator
+                visible={true}
+                variant="scan"
+                size="medium"
+                label="Analyzing inbox with AI..."
+              />
+            </View>
+          ) : (
+            <View style={styles.activityList}>
+              {filteredActivities.map((activity) => (
+                <TouchableOpacity
+                  key={activity.id}
+                  style={styles.activityItem}
+                  onPress={() => navigateToActivity(activity)}
+                >
+                  <View style={styles.activityIconContainer}>
+                    <Animated.View
+                      style={[
+                        styles.activityGlow,
+                        {
+                          backgroundColor: getStatusColor(activity.status),
+                          opacity: activity.status !== 'active' ? 0 : glowAnim,
+                        },
+                      ]}
+                    />
+                    <View
+                      style={[
+                        styles.activityIcon,
+                        activity.status === 'unread' && styles.activityIconUnread,
+                        activity.status === 'missed' && styles.activityIconMissed,
+                      ]}
+                    >
+                      <Ionicons
+                        name={getActivityIcon(activity)}
+                        size={18}
+                        color={
+                          activity.status === 'unread'
+                            ? Colors.primary
+                            : activity.status === 'missed'
+                            ? Colors.error
+                            : Colors.primary
+                        }
+                      />
+                    </View>
+                    {(activity.status === 'unread' || activity.status === 'missed') && (
+                      <Animated.View
+                        style={[
+                          styles.unreadDot,
+                          {
+                            backgroundColor: getStatusColor(activity.status),
+                            transform: [{ scale: notificationPulse }],
+                          },
+                        ]}
+                      />
+                    )}
+                  </View>
+                  <View style={styles.activityContent}>
+                    <View style={styles.activityTopRow}>
+                      <Text style={styles.activityHandle}>{activity.handle}</Text>
+                      {activity.priority && (
+                        <View
+                          style={[
+                            styles.priorityBadge,
+                            { backgroundColor: getPriorityColor(activity.priority) + '20' },
+                          ]}
+                        >
+                          <View
+                            style={[
+                              styles.priorityBadgeDot,
+                              { backgroundColor: getPriorityColor(activity.priority) },
+                            ]}
+                          />
+                          <Text
+                            style={[
+                              styles.priorityBadgeText,
+                              { color: getPriorityColor(activity.priority) },
+                            ]}
+                          >
+                            {activity.priority.charAt(0).toUpperCase() + activity.priority.slice(1)}
+                          </Text>
+                        </View>
+                      )}
+                    </View>
+                    <Text style={styles.activityText} numberOfLines={1}>
+                      {activity.preview}
+                    </Text>
+                  </View>
+                  <Text style={styles.activityTime}>
+                    {activity.timestamp.toLocaleTimeString('en-US', {
+                      hour: 'numeric',
+                      minute: '2-digit',
+                    })}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+          )}
+        </BlurView>
+
+        {/* Latest Ping - Glassmorphism Card */}
+        <BlurView intensity={20} tint="dark" style={styles.glassCard}>
+          <View style={styles.cardHeader}>
+            <Text style={styles.cardTitle}>LATEST PING</Text>
+            <TouchableOpacity>
+              <Ionicons name="ellipsis-horizontal" size={20} color={Colors.textSecondary} />
+            </TouchableOpacity>
+          </View>
+          <TouchableOpacity
+            style={styles.pingContent}
+            onPress={() => router.push('/ping/1')}
+          >
+            <View style={styles.avatarContainer}>
+              <Animated.View style={[styles.avatarPulse, { transform: [{ scale: pulseAnim }] }]} />
+              <View style={styles.avatar}>
+                <Ionicons name="person" size={24} color={Colors.primary} />
+              </View>
+              <Animated.View
+                style={[
+                  styles.onlineIndicator,
+                  { opacity: glowAnim },
+                ]}
+              />
+            </View>
+            <View style={styles.pingInfo}>
+              <Text style={styles.handleText}>@SarahJ</Text>
+              <Text style={styles.pingMessage}>Project sync in 5m? ⚡</Text>
+            </View>
+            <TouchableOpacity style={styles.quickReply} onPress={handleQuickReply}>
+              <Text style={styles.quickReplyText}>Quick Reply</Text>
+            </TouchableOpacity>
+          </TouchableOpacity>
+        </BlurView>
+
+        {/* Communication Status */}
         <BlurView intensity={20} tint="dark" style={styles.glassCard}>
           <View style={styles.cardHeader}>
             <View style={styles.cardTitleRow}>
@@ -322,109 +624,6 @@ export default function CommandCenter() {
               <Text style={styles.statusLabel}>Missed</Text>
             </View>
           </View>
-        </BlurView>
-
-        {/* Latest Ping - Glassmorphism Card */}
-        <BlurView intensity={20} tint="dark" style={styles.glassCard}>
-          <View style={styles.cardHeader}>
-            <Text style={styles.cardTitle}>LATEST PING</Text>
-            <TouchableOpacity>
-              <Ionicons name="ellipsis-horizontal" size={20} color={Colors.textSecondary} />
-            </TouchableOpacity>
-          </View>
-          <TouchableOpacity
-            style={styles.pingContent}
-            onPress={() => router.push('/ping/1')}
-          >
-            <View style={styles.avatarContainer}>
-              <Animated.View style={[styles.avatarPulse, { transform: [{ scale: pulseAnim }] }]} />
-              <View style={styles.avatar}>
-                <Ionicons name="person" size={24} color={Colors.primary} />
-              </View>
-              <Animated.View
-                style={[
-                  styles.onlineIndicator,
-                  { opacity: glowAnim },
-                ]}
-              />
-            </View>
-            <View style={styles.pingInfo}>
-              <Text style={styles.handleText}>@SarahJ</Text>
-              <Text style={styles.pingMessage}>Project sync in 5m? ⚡</Text>
-            </View>
-            <TouchableOpacity style={styles.quickReply} onPress={handleQuickReply}>
-              <Text style={styles.quickReplyText}>Quick Reply</Text>
-            </TouchableOpacity>
-          </TouchableOpacity>
-        </BlurView>
-
-        {/* Recent Activity with Live Indicators */}
-        <BlurView intensity={20} tint="dark" style={styles.glassCard}>
-          <View style={styles.cardHeader}>
-            <Text style={styles.cardTitle}>RECENT ACTIVITY</Text>
-          </View>
-
-          {activities.map((activity) => (
-            <TouchableOpacity
-              key={activity.id}
-              style={styles.activityItem}
-              onPress={() => navigateToActivity(activity)}
-            >
-              <View style={styles.activityIconContainer}>
-                <Animated.View
-                  style={[
-                    styles.activityGlow,
-                    {
-                      backgroundColor: getStatusColor(activity.status),
-                      opacity: activity.status !== 'active' ? 0 : glowAnim,
-                    },
-                  ]}
-                />
-                <View
-                  style={[
-                    styles.activityIcon,
-                    activity.status === 'unread' && styles.activityIconUnread,
-                    activity.status === 'missed' && styles.activityIconMissed,
-                  ]}
-                >
-                  <Ionicons
-                    name={getActivityIcon(activity)}
-                    size={20}
-                    color={
-                      activity.status === 'unread'
-                        ? Colors.primary
-                        : activity.status === 'missed'
-                        ? Colors.error
-                        : Colors.primary
-                    }
-                  />
-                </View>
-                {(activity.status === 'unread' || activity.status === 'missed') && (
-                  <Animated.View
-                    style={[
-                      styles.unreadDot,
-                      {
-                        backgroundColor: getStatusColor(activity.status),
-                        transform: [{ scale: notificationPulse }],
-                      },
-                    ]}
-                  />
-                )}
-              </View>
-              <View style={styles.activityContent}>
-                <Text style={styles.activityHandle}>{activity.handle}</Text>
-                <Text style={styles.activityText} numberOfLines={1}>
-                  {activity.preview}
-                </Text>
-              </View>
-              <Text style={styles.activityTime}>
-                {activity.timestamp.toLocaleTimeString('en-US', {
-                  hour: 'numeric',
-                  minute: '2-digit',
-                })}
-              </Text>
-            </TouchableOpacity>
-          ))}
         </BlurView>
 
         {/* Handle Stream Preview */}
@@ -593,6 +792,79 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     letterSpacing: 1.5,
   },
+  analyzingBadge: {
+    backgroundColor: Colors.primary + '20',
+    paddingHorizontal: Spacing.sm,
+    paddingVertical: 2,
+    borderRadius: BorderRadius.full,
+    marginLeft: Spacing.sm,
+  },
+  analyzingText: {
+    ...Typography.caption,
+    color: Colors.primary,
+    fontSize: 10,
+  },
+  refreshButton: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: Colors.primary + '20',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  priorityFilters: {
+    flexDirection: 'row',
+    gap: Spacing.xs,
+    marginBottom: Spacing.md,
+    flexWrap: 'wrap',
+  },
+  priorityFilter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.xs,
+    paddingHorizontal: Spacing.sm,
+    paddingVertical: Spacing.xs,
+    borderRadius: BorderRadius.full,
+    backgroundColor: Colors.surface,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  priorityFilterActive: {
+    backgroundColor: Colors.primary,
+    borderColor: Colors.primary,
+  },
+  priorityFilterActiveHigh: {
+    backgroundColor: Colors.error,
+    borderColor: Colors.error,
+  },
+  priorityFilterActiveGeneral: {
+    backgroundColor: Colors.primary,
+    borderColor: Colors.primary,
+  },
+  priorityFilterActiveSocial: {
+    backgroundColor: Colors.success,
+    borderColor: Colors.success,
+  },
+  priorityDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+  },
+  priorityFilterText: {
+    ...Typography.caption,
+    color: Colors.textSecondary,
+    fontWeight: '600',
+  },
+  priorityFilterTextActive: {
+    color: Colors.background,
+  },
+  analyzingContainer: {
+    alignItems: 'center',
+    paddingVertical: Spacing.xl,
+  },
+  activityList: {
+    gap: Spacing.xs,
+  },
   statusGrid: {
     flexDirection: 'row',
     justifyContent: 'space-around',
@@ -681,7 +953,7 @@ const styles = StyleSheet.create({
   activityItem: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: Spacing.md,
+    paddingVertical: Spacing.sm,
     borderBottomWidth: 1,
     borderBottomColor: Colors.border,
   },
@@ -691,11 +963,11 @@ const styles = StyleSheet.create({
   },
   activityGlow: {
     position: 'absolute',
-    width: 50,
-    height: 50,
-    borderRadius: 25,
-    top: -5,
-    left: -5,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    top: -2,
+    left: -2,
   },
   activityIcon: {
     width: 40,
@@ -728,11 +1000,34 @@ const styles = StyleSheet.create({
   activityContent: {
     flex: 1,
   },
+  activityTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
+    marginBottom: 2,
+  },
   activityHandle: {
     ...Typography.bodySmall,
     color: Colors.text,
     fontWeight: '600',
-    marginBottom: 2,
+  },
+  priorityBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: Spacing.xs,
+    paddingVertical: 1,
+    borderRadius: BorderRadius.sm,
+  },
+  priorityBadgeDot: {
+    width: 4,
+    height: 4,
+    borderRadius: 2,
+  },
+  priorityBadgeText: {
+    ...Typography.caption,
+    fontSize: 9,
+    fontWeight: '600',
   },
   activityText: {
     ...Typography.caption,

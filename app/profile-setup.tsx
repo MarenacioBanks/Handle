@@ -159,7 +159,7 @@ export default function ProfileSetup() {
           <TouchableOpacity style={styles.settingRow}>
             <View style={styles.settingInfo}>
               <Text style={styles.settingLabel}>Active Status</Text>
-              <Text style={styles.settingDescription}>Show when you're online</Text>
+              <Text style={styles.settingDescription}>Show when you&apos;re online</Text>
             </View>
             <View style={styles.toggle}>
               <View style={styles.toggleActive} />

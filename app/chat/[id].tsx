@@ -7,6 +7,9 @@ import {
   TouchableOpacity,
   KeyboardAvoidingView,
   Platform,
+  Animated,
+  Modal,
+  Image,
 } from 'react-native';
 import { Colors, Spacing, Typography, BorderRadius } from '@/constants/theme';
 import { Ionicons } from '@expo/vector-icons';
@@ -16,12 +19,21 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useState, useRef, useEffect } from 'react';
 import { useTextGeneration } from '@fastshot/ai';
 import * as Haptics from 'expo-haptics';
+import * as ImagePicker from 'expo-image-picker';
+import { BlurView } from 'expo-blur';
+import { SmartReplyPro } from '@/components/ai/SmartReplyPro';
+import { VoiceMessageBubble } from '@/components/ai/VoiceMessageBubble';
+import { ImageScanner } from '@/components/ai/ImageScanner';
+import { AIThinkingIndicator } from '@/components/ai/AIThinkingIndicator';
 
 interface ChatMessage {
   id: string;
   content: string;
   sender: 'user' | 'other';
   timestamp: Date;
+  type: 'text' | 'voice' | 'image';
+  mediaUri?: string;
+  voiceDuration?: number;
 }
 
 const MOCK_MESSAGES: ChatMessage[] = [
@@ -30,18 +42,35 @@ const MOCK_MESSAGES: ChatMessage[] = [
     content: 'Hey! Did you see the new design mockups?',
     sender: 'other',
     timestamp: new Date('2024-01-15T08:30:00'),
+    type: 'text',
   },
   {
     id: '2',
     content: 'Yes! The cyan accent is really nice',
     sender: 'user',
     timestamp: new Date('2024-01-15T08:31:00'),
+    type: 'text',
   },
   {
     id: '3',
-    content: 'What do you think of the new color palette?',
+    content: "So, you said you had thoughts on how to improve the new color palette?",
+    sender: 'other',
+    timestamp: new Date('2024-01-15T08:32:00'),
+    type: 'text',
+  },
+  {
+    id: '4',
+    content: "Seed: What do you think of the new color palette?",
     sender: 'other',
     timestamp: new Date('2024-01-15T08:33:00'),
+    type: 'text',
+  },
+  {
+    id: '5',
+    content: 'What do you think of the new color palette?',
+    sender: 'user',
+    timestamp: new Date('2024-01-15T08:33:30'),
+    type: 'text',
   },
 ];
 
@@ -50,53 +79,56 @@ export default function ChatScreen() {
   const { id } = useLocalSearchParams();
   const [messages, setMessages] = useState<ChatMessage[]>(MOCK_MESSAGES);
   const [inputText, setInputText] = useState('');
-  const [smartReplies, setSmartReplies] = useState<string[]>([]);
+  const [isRecording, setIsRecording] = useState(false);
+  const [showAttachMenu, setShowAttachMenu] = useState(false);
+  const [playingVoiceId, setPlayingVoiceId] = useState<string | null>(null);
   const flatListRef = useRef<FlatList>(null);
 
-  const { generateText, isLoading: isGeneratingReplies } = useTextGeneration();
+  const recordingPulse = useRef(new Animated.Value(1)).current;
 
-  // Generate smart replies when new message arrives
+  const conversationHistory = messages.map((m) => ({
+    role: m.sender === 'user' ? 'user' as const : 'other' as const,
+    content: m.content,
+  }));
+
+  // Recording pulse animation
   useEffect(() => {
-    if (messages.length > 0) {
-      const lastMessage = messages[messages.length - 1];
-      if (lastMessage.sender === 'other') {
-        generateSmartReplies(lastMessage.content);
-      }
+    if (isRecording) {
+      Animated.loop(
+        Animated.sequence([
+          Animated.timing(recordingPulse, {
+            toValue: 1.3,
+            duration: 600,
+            useNativeDriver: true,
+          }),
+          Animated.timing(recordingPulse, {
+            toValue: 1,
+            duration: 600,
+            useNativeDriver: true,
+          }),
+        ])
+      ).start();
+    } else {
+      recordingPulse.stopAnimation();
+      recordingPulse.setValue(1);
     }
-  }, [messages]);
+  }, [isRecording]);
 
-  const generateSmartReplies = async (messageContent: string) => {
-    try {
-      const result = await generateText(
-        `Generate 3 short, contextual reply suggestions (max 8 words each) for this message: "${messageContent}". Return only the replies, separated by newlines, no numbering or formatting.`
-      );
-
-      if (result) {
-        const replies = result
-          .split('\n')
-          .filter((r) => r.trim())
-          .slice(0, 3);
-        setSmartReplies(replies);
-      }
-    } catch (error) {
-      console.error('Error generating smart replies:', error);
-    }
-  };
-
-  const sendMessage = () => {
-    if (inputText.trim()) {
+  const sendMessage = (text?: string) => {
+    const messageText = text || inputText.trim();
+    if (messageText) {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
 
       const newMessage: ChatMessage = {
         id: Date.now().toString(),
-        content: inputText.trim(),
+        content: messageText,
         sender: 'user',
         timestamp: new Date(),
+        type: 'text',
       };
 
       setMessages([...messages, newMessage]);
       setInputText('');
-      setSmartReplies([]);
 
       setTimeout(() => {
         flatListRef.current?.scrollToEnd({ animated: true });
@@ -104,46 +136,157 @@ export default function ChatScreen() {
     }
   };
 
-  const handleSmartReply = (reply: string) => {
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+  const handleSmartReplySelect = (reply: string) => {
     setInputText(reply);
+    sendMessage(reply);
   };
 
-  const renderMessage = ({ item }: { item: ChatMessage }) => (
-    <View
-      style={[
-        styles.messageContainer,
-        item.sender === 'user' ? styles.userMessage : styles.otherMessage,
-      ]}
-    >
+  const handleStartRecording = () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
+    setIsRecording(true);
+  };
+
+  const handleStopRecording = () => {
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    setIsRecording(false);
+
+    // Simulate adding a voice message
+    const voiceMessage: ChatMessage = {
+      id: Date.now().toString(),
+      content: '',
+      sender: 'user',
+      timestamp: new Date(),
+      type: 'voice',
+      mediaUri: 'mock-voice-uri',
+      voiceDuration: Math.floor(Math.random() * 30) + 5,
+    };
+
+    setMessages([...messages, voiceMessage]);
+
+    setTimeout(() => {
+      flatListRef.current?.scrollToEnd({ animated: true });
+    }, 100);
+  };
+
+  const handleImagePick = async () => {
+    setShowAttachMenu(false);
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ImagePicker.MediaTypeOptions.Images,
+      quality: 0.8,
+    });
+
+    if (!result.canceled && result.assets[0]) {
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+
+      const imageMessage: ChatMessage = {
+        id: Date.now().toString(),
+        content: '',
+        sender: 'user',
+        timestamp: new Date(),
+        type: 'image',
+        mediaUri: result.assets[0].uri,
+      };
+
+      setMessages([...messages, imageMessage]);
+
+      setTimeout(() => {
+        flatListRef.current?.scrollToEnd({ animated: true });
+      }, 100);
+    }
+  };
+
+  const handleCameraCapture = async () => {
+    setShowAttachMenu(false);
+    const result = await ImagePicker.launchCameraAsync({
+      quality: 0.8,
+    });
+
+    if (!result.canceled && result.assets[0]) {
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+
+      const imageMessage: ChatMessage = {
+        id: Date.now().toString(),
+        content: '',
+        sender: 'user',
+        timestamp: new Date(),
+        type: 'image',
+        mediaUri: result.assets[0].uri,
+      };
+
+      setMessages([...messages, imageMessage]);
+
+      setTimeout(() => {
+        flatListRef.current?.scrollToEnd({ animated: true });
+      }, 100);
+    }
+  };
+
+  const renderMessage = ({ item }: { item: ChatMessage }) => {
+    if (item.type === 'voice' && item.mediaUri) {
+      return (
+        <VoiceMessageBubble
+          audioUri={item.mediaUri}
+          duration={item.voiceDuration || 10}
+          isFromUser={item.sender === 'user'}
+          timestamp={item.timestamp}
+          isPlaying={playingVoiceId === item.id}
+          onPlayToggle={() => {
+            setPlayingVoiceId(playingVoiceId === item.id ? null : item.id);
+          }}
+        />
+      );
+    }
+
+    if (item.type === 'image' && item.mediaUri) {
+      return (
+        <ImageScanner
+          imageUri={item.mediaUri}
+          isFromUser={item.sender === 'user'}
+          timestamp={item.timestamp}
+          onActionSelect={(action) => {
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+            console.log('Action selected:', action);
+          }}
+        />
+      );
+    }
+
+    return (
       <View
         style={[
-          styles.messageBubble,
-          item.sender === 'user' ? styles.userBubble : styles.otherBubble,
+          styles.messageContainer,
+          item.sender === 'user' ? styles.userMessage : styles.otherMessage,
         ]}
       >
-        <Text
+        <View
           style={[
-            styles.messageText,
-            item.sender === 'user' ? styles.userText : styles.otherText,
+            styles.messageBubble,
+            item.sender === 'user' ? styles.userBubble : styles.otherBubble,
           ]}
         >
-          {item.content}
-        </Text>
-        <Text
-          style={[
-            styles.messageTime,
-            item.sender === 'user' ? styles.userTime : styles.otherTime,
-          ]}
-        >
-          {item.timestamp.toLocaleTimeString('en-US', {
-            hour: 'numeric',
-            minute: '2-digit',
-          })}
-        </Text>
+          <Text
+            style={[
+              styles.messageText,
+              item.sender === 'user' ? styles.userText : styles.otherText,
+            ]}
+          >
+            {item.content}
+          </Text>
+          <Text
+            style={[
+              styles.messageTime,
+              item.sender === 'user' ? styles.userTime : styles.otherTime,
+            ]}
+          >
+            {item.timestamp.toLocaleTimeString('en-US', {
+              hour: 'numeric',
+              minute: '2-digit',
+            })}
+          </Text>
+        </View>
       </View>
-    </View>
-  );
+    );
+  };
 
   return (
     <KeyboardAvoidingView
@@ -169,7 +312,12 @@ export default function ChatScreen() {
           </View>
         </View>
 
-        <TouchableOpacity>
+        <TouchableOpacity style={styles.pingButton}>
+          <Ionicons name="flash" size={18} color={Colors.primary} />
+          <Text style={styles.pingText}>Ping</Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity style={{ marginLeft: Spacing.sm }}>
           <Ionicons name="call-outline" size={24} color={Colors.text} />
         </TouchableOpacity>
         <TouchableOpacity style={{ marginLeft: Spacing.md }}>
@@ -187,31 +335,36 @@ export default function ChatScreen() {
         showsVerticalScrollIndicator={false}
       />
 
-      {/* Smart Replies - AI Powered */}
-      {smartReplies.length > 0 && (
-        <View style={styles.smartRepliesContainer}>
-          <View style={styles.smartRepliesHeader}>
-            <Ionicons name="sparkles" size={14} color={Colors.primary} />
-            <Text style={styles.smartRepliesLabel}>Newell AI</Text>
-          </View>
-          <View style={styles.smartReplies}>
-            {smartReplies.map((reply, index) => (
-              <TouchableOpacity
-                key={index}
-                style={styles.smartReplyButton}
-                onPress={() => handleSmartReply(reply)}
-              >
-                <Text style={styles.smartReplyText}>{reply}</Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-        </View>
+      {/* AI Smart Reply Pro */}
+      <SmartReplyPro
+        conversationHistory={conversationHistory}
+        onSelectReply={handleSmartReplySelect}
+        contactName="AlexM"
+      />
+
+      {/* Recording Indicator */}
+      {isRecording && (
+        <BlurView intensity={40} tint="dark" style={styles.recordingOverlay}>
+          <Animated.View
+            style={[
+              styles.recordingIndicator,
+              { transform: [{ scale: recordingPulse }] },
+            ]}
+          >
+            <View style={styles.recordingDot} />
+          </Animated.View>
+          <Text style={styles.recordingText}>Recording...</Text>
+          <Text style={styles.recordingHint}>Release to send</Text>
+        </BlurView>
       )}
 
       {/* Input */}
       <View style={[styles.inputContainer, { paddingBottom: insets.bottom + Spacing.sm }]}>
-        <TouchableOpacity style={styles.inputButton}>
-          <Ionicons name="add-circle-outline" size={24} color={Colors.primary} />
+        <TouchableOpacity
+          style={styles.inputButton}
+          onPress={() => setShowAttachMenu(true)}
+        >
+          <Ionicons name="add-circle-outline" size={28} color={Colors.primary} />
         </TouchableOpacity>
 
         <TextInput
@@ -223,14 +376,80 @@ export default function ChatScreen() {
           multiline
         />
 
-        <TouchableOpacity style={styles.inputButton} onPress={sendMessage}>
-          <Ionicons
-            name="send"
-            size={24}
-            color={inputText.trim() ? Colors.primary : Colors.textMuted}
-          />
-        </TouchableOpacity>
+        {inputText.trim() ? (
+          <TouchableOpacity style={styles.sendButton} onPress={() => sendMessage()}>
+            <Ionicons name="send" size={20} color={Colors.background} />
+          </TouchableOpacity>
+        ) : (
+          <TouchableOpacity
+            style={[styles.inputButton, isRecording && styles.recordingActive]}
+            onPressIn={handleStartRecording}
+            onPressOut={handleStopRecording}
+          >
+            <Ionicons
+              name="mic"
+              size={24}
+              color={isRecording ? Colors.background : Colors.primary}
+            />
+          </TouchableOpacity>
+        )}
       </View>
+
+      {/* Attachment Menu Modal */}
+      <Modal
+        visible={showAttachMenu}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setShowAttachMenu(false)}
+      >
+        <TouchableOpacity
+          style={styles.modalOverlay}
+          activeOpacity={1}
+          onPress={() => setShowAttachMenu(false)}
+        >
+          <BlurView intensity={80} tint="dark" style={styles.attachMenu}>
+            <View style={styles.attachMenuHandle} />
+            <Text style={styles.attachMenuTitle}>Share</Text>
+
+            <View style={styles.attachOptions}>
+              <TouchableOpacity style={styles.attachOption} onPress={handleImagePick}>
+                <View style={[styles.attachIcon, { backgroundColor: Colors.primary + '20' }]}>
+                  <Ionicons name="images" size={24} color={Colors.primary} />
+                </View>
+                <Text style={styles.attachLabel}>Gallery</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity style={styles.attachOption} onPress={handleCameraCapture}>
+                <View style={[styles.attachIcon, { backgroundColor: Colors.success + '20' }]}>
+                  <Ionicons name="camera" size={24} color={Colors.success} />
+                </View>
+                <Text style={styles.attachLabel}>Camera</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity style={styles.attachOption}>
+                <View style={[styles.attachIcon, { backgroundColor: Colors.warning + '20' }]}>
+                  <Ionicons name="document" size={24} color={Colors.warning} />
+                </View>
+                <Text style={styles.attachLabel}>Document</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity style={styles.attachOption}>
+                <View style={[styles.attachIcon, { backgroundColor: Colors.error + '20' }]}>
+                  <Ionicons name="location" size={24} color={Colors.error} />
+                </View>
+                <Text style={styles.attachLabel}>Location</Text>
+              </TouchableOpacity>
+            </View>
+
+            <TouchableOpacity
+              style={styles.cancelButton}
+              onPress={() => setShowAttachMenu(false)}
+            >
+              <Text style={styles.cancelText}>Cancel</Text>
+            </TouchableOpacity>
+          </BlurView>
+        </TouchableOpacity>
+      </Modal>
     </KeyboardAvoidingView>
   );
 }
@@ -273,6 +492,22 @@ const styles = StyleSheet.create({
   headerStatus: {
     ...Typography.caption,
     color: Colors.primary,
+  },
+  pingButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: Colors.primary + '20',
+    paddingHorizontal: Spacing.md,
+    paddingVertical: Spacing.xs,
+    borderRadius: BorderRadius.full,
+    gap: Spacing.xs,
+    borderWidth: 1,
+    borderColor: Colors.primary + '40',
+  },
+  pingText: {
+    ...Typography.bodySmall,
+    color: Colors.primary,
+    fontWeight: '600',
   },
   messagesList: {
     paddingHorizontal: Spacing.lg,
@@ -320,39 +555,43 @@ const styles = StyleSheet.create({
   otherTime: {
     color: Colors.textMuted,
   },
-  smartRepliesContainer: {
-    paddingHorizontal: Spacing.lg,
-    paddingVertical: Spacing.sm,
-    borderTopWidth: 1,
-    borderTopColor: Colors.border,
-  },
-  smartRepliesHeader: {
-    flexDirection: 'row',
+  recordingOverlay: {
+    position: 'absolute',
+    top: 120,
+    left: Spacing.lg,
+    right: Spacing.lg,
     alignItems: 'center',
+    padding: Spacing.xl,
+    borderRadius: BorderRadius.lg,
+    overflow: 'hidden',
+    backgroundColor: Colors.glassBg,
+    borderWidth: 1,
+    borderColor: Colors.error + '40',
+  },
+  recordingIndicator: {
+    width: 80,
+    height: 80,
+    borderRadius: 40,
+    backgroundColor: Colors.error + '20',
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginBottom: Spacing.md,
+  },
+  recordingDot: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: Colors.error,
+  },
+  recordingText: {
+    ...Typography.body,
+    color: Colors.text,
+    fontWeight: '600',
     marginBottom: Spacing.xs,
   },
-  smartRepliesLabel: {
+  recordingHint: {
     ...Typography.caption,
-    color: Colors.primary,
-    marginLeft: Spacing.xs,
-    fontWeight: '600',
-  },
-  smartReplies: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: Spacing.sm,
-  },
-  smartReplyButton: {
-    backgroundColor: Colors.surface,
-    paddingHorizontal: Spacing.md,
-    paddingVertical: Spacing.sm,
-    borderRadius: BorderRadius.full,
-    borderWidth: 1,
-    borderColor: Colors.primary,
-  },
-  smartReplyText: {
-    ...Typography.bodySmall,
-    color: Colors.primary,
+    color: Colors.textSecondary,
   },
   inputContainer: {
     flexDirection: 'row',
@@ -364,7 +603,14 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.background,
   },
   inputButton: {
-    paddingVertical: Spacing.sm,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  recordingActive: {
+    backgroundColor: Colors.error,
   },
   input: {
     flex: 1,
@@ -376,5 +622,71 @@ const styles = StyleSheet.create({
     marginHorizontal: Spacing.sm,
     color: Colors.text,
     ...Typography.body,
+  },
+  sendButton: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: Colors.primary,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  modalOverlay: {
+    flex: 1,
+    justifyContent: 'flex-end',
+    backgroundColor: 'rgba(0, 0, 0, 0.5)',
+  },
+  attachMenu: {
+    borderTopLeftRadius: BorderRadius.xl,
+    borderTopRightRadius: BorderRadius.xl,
+    padding: Spacing.lg,
+    paddingBottom: Spacing.xxl,
+    overflow: 'hidden',
+    backgroundColor: Colors.glassBg,
+  },
+  attachMenuHandle: {
+    width: 40,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: Colors.textMuted,
+    alignSelf: 'center',
+    marginBottom: Spacing.lg,
+  },
+  attachMenuTitle: {
+    ...Typography.h3,
+    color: Colors.text,
+    textAlign: 'center',
+    marginBottom: Spacing.lg,
+  },
+  attachOptions: {
+    flexDirection: 'row',
+    justifyContent: 'space-around',
+    marginBottom: Spacing.lg,
+  },
+  attachOption: {
+    alignItems: 'center',
+    gap: Spacing.sm,
+  },
+  attachIcon: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  attachLabel: {
+    ...Typography.caption,
+    color: Colors.textSecondary,
+  },
+  cancelButton: {
+    backgroundColor: Colors.surface,
+    padding: Spacing.md,
+    borderRadius: BorderRadius.md,
+    alignItems: 'center',
+  },
+  cancelText: {
+    ...Typography.body,
+    color: Colors.text,
+    fontWeight: '600',
   },
 });

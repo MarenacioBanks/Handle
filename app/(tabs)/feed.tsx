@@ -4,15 +4,20 @@ import {
   StyleSheet,
   FlatList,
   TouchableOpacity,
-  Image,
   TextInput,
+  Animated,
+  Modal,
 } from 'react-native';
 import { Colors, Spacing, Typography, BorderRadius } from '@/constants/theme';
 import { Ionicons } from '@expo/vector-icons';
+import { BlurView } from 'expo-blur';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
-import { useState } from 'react';
+import { useState, useRef, useEffect } from 'react';
+import { useTextGeneration } from '@fastshot/ai';
+import * as Haptics from 'expo-haptics';
+import { AIThinkingIndicator } from '@/components/ai/AIThinkingIndicator';
 import type { Post } from '@/types';
 
 const MOCK_POSTS: Post[] = [
@@ -49,6 +54,56 @@ const MOCK_POSTS: Post[] = [
 export default function Feed() {
   const insets = useSafeAreaInsets();
   const [searchQuery, setSearchQuery] = useState('');
+  const [selectedPost, setSelectedPost] = useState<Post | null>(null);
+  const [showAIModal, setShowAIModal] = useState(false);
+  const [enhancedContent, setEnhancedContent] = useState<string | null>(null);
+
+  const glowAnim = useRef(new Animated.Value(0.3)).current;
+
+  const { generateText, isLoading: isEnhancing } = useTextGeneration();
+
+  useEffect(() => {
+    Animated.loop(
+      Animated.sequence([
+        Animated.timing(glowAnim, {
+          toValue: 0.8,
+          duration: 1000,
+          useNativeDriver: true,
+        }),
+        Animated.timing(glowAnim, {
+          toValue: 0.3,
+          duration: 1000,
+          useNativeDriver: true,
+        }),
+      ])
+    ).start();
+  }, []);
+
+  const handleEnhanceWithAI = async (post: Post) => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    setSelectedPost(post);
+    setShowAIModal(true);
+    setEnhancedContent(null);
+
+    try {
+      const result = await generateText(
+        `Enhance this social media post to be more engaging and professional while keeping the same meaning. Add relevant emojis and suggest better hashtags:
+
+Original: "${post.content}"
+Hashtags: ${post.hashtags.join(', ')}
+
+Return only the enhanced post content with new hashtags on a new line. Keep it under 280 characters.`
+      );
+
+      if (result) {
+        setEnhancedContent(result);
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      }
+    } catch (error) {
+      console.error('Enhancement error:', error);
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+    }
+  };
 
   const renderPost = ({ item }: { item: Post }) => (
     <TouchableOpacity
@@ -108,7 +163,10 @@ export default function Feed() {
       </View>
 
       {/* AI Enhancement Button */}
-      <TouchableOpacity style={styles.aiEnhanceButton}>
+      <TouchableOpacity
+        style={styles.aiEnhanceButton}
+        onPress={() => handleEnhanceWithAI(item)}
+      >
         <Ionicons name="sparkles" size={16} color={Colors.primary} />
         <Text style={styles.aiEnhanceText}>Enhance with AI</Text>
       </TouchableOpacity>
@@ -147,6 +205,119 @@ export default function Feed() {
         contentContainerStyle={styles.listContent}
         showsVerticalScrollIndicator={false}
       />
+
+      {/* AI Enhancement Modal */}
+      <Modal
+        visible={showAIModal}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setShowAIModal(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <BlurView intensity={80} tint="dark" style={styles.aiModal}>
+            <View style={styles.aiModalHandle} />
+
+            <View style={styles.aiModalHeader}>
+              <View style={styles.aiModalTitleRow}>
+                <Animated.View
+                  style={[
+                    styles.aiIconGlow,
+                    { opacity: glowAnim },
+                  ]}
+                />
+                <View style={styles.aiIconContainer}>
+                  <Ionicons name="sparkles" size={20} color={Colors.primary} />
+                </View>
+                <Text style={styles.aiModalTitle}>Newell AI Enhancement</Text>
+              </View>
+              <TouchableOpacity onPress={() => setShowAIModal(false)}>
+                <Ionicons name="close-circle" size={24} color={Colors.textSecondary} />
+              </TouchableOpacity>
+            </View>
+
+            {/* Original Content */}
+            <View style={styles.contentSection}>
+              <Text style={styles.contentLabel}>ORIGINAL</Text>
+              <View style={styles.contentBox}>
+                <Text style={styles.contentText}>{selectedPost?.content}</Text>
+                <Text style={styles.hashtagsText}>
+                  {selectedPost?.hashtags.join(' ')}
+                </Text>
+              </View>
+            </View>
+
+            {/* Enhanced Content */}
+            <View style={styles.contentSection}>
+              <Text style={styles.contentLabel}>ENHANCED</Text>
+              <View style={[styles.contentBox, styles.enhancedBox]}>
+                {isEnhancing ? (
+                  <AIThinkingIndicator
+                    visible={true}
+                    variant="dots"
+                    size="medium"
+                    label="Enhancing content..."
+                  />
+                ) : enhancedContent ? (
+                  <Text style={styles.enhancedText}>{enhancedContent}</Text>
+                ) : (
+                  <Text style={styles.placeholderText}>
+                    AI-enhanced version will appear here
+                  </Text>
+                )}
+              </View>
+            </View>
+
+            {/* Actions */}
+            <View style={styles.aiModalActions}>
+              <TouchableOpacity
+                style={styles.regenerateButton}
+                onPress={() => selectedPost && handleEnhanceWithAI(selectedPost)}
+                disabled={isEnhancing}
+              >
+                <Ionicons
+                  name="refresh"
+                  size={18}
+                  color={isEnhancing ? Colors.textMuted : Colors.primary}
+                />
+                <Text
+                  style={[
+                    styles.regenerateText,
+                    isEnhancing && styles.disabledText,
+                  ]}
+                >
+                  Regenerate
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[
+                  styles.useButton,
+                  (!enhancedContent || isEnhancing) && styles.useButtonDisabled,
+                ]}
+                disabled={!enhancedContent || isEnhancing}
+                onPress={() => {
+                  Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+                  setShowAIModal(false);
+                }}
+              >
+                <Ionicons
+                  name="checkmark-circle"
+                  size={18}
+                  color={enhancedContent && !isEnhancing ? Colors.background : Colors.textMuted}
+                />
+                <Text
+                  style={[
+                    styles.useButtonText,
+                    (!enhancedContent || isEnhancing) && styles.disabledText,
+                  ]}
+                >
+                  Use Enhanced
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </BlurView>
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -277,5 +448,141 @@ const styles = StyleSheet.create({
     color: Colors.primary,
     marginLeft: Spacing.xs,
     fontWeight: '600',
+  },
+  modalOverlay: {
+    flex: 1,
+    justifyContent: 'flex-end',
+    backgroundColor: 'rgba(0, 0, 0, 0.5)',
+  },
+  aiModal: {
+    borderTopLeftRadius: BorderRadius.xl,
+    borderTopRightRadius: BorderRadius.xl,
+    padding: Spacing.lg,
+    paddingBottom: Spacing.xxl,
+    overflow: 'hidden',
+    backgroundColor: Colors.glassBg,
+  },
+  aiModalHandle: {
+    width: 40,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: Colors.textMuted,
+    alignSelf: 'center',
+    marginBottom: Spacing.lg,
+  },
+  aiModalHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: Spacing.lg,
+  },
+  aiModalTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
+  },
+  aiIconGlow: {
+    position: 'absolute',
+    left: -4,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: Colors.primary,
+  },
+  aiIconContainer: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: Colors.primary + '20',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  aiModalTitle: {
+    ...Typography.h3,
+    color: Colors.text,
+  },
+  contentSection: {
+    marginBottom: Spacing.lg,
+  },
+  contentLabel: {
+    ...Typography.caption,
+    color: Colors.primary,
+    fontWeight: '700',
+    letterSpacing: 1.5,
+    marginBottom: Spacing.sm,
+  },
+  contentBox: {
+    backgroundColor: Colors.surface,
+    padding: Spacing.md,
+    borderRadius: BorderRadius.md,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  enhancedBox: {
+    borderColor: Colors.primary + '40',
+    minHeight: 100,
+    justifyContent: 'center',
+  },
+  contentText: {
+    ...Typography.body,
+    color: Colors.text,
+    lineHeight: 22,
+    marginBottom: Spacing.sm,
+  },
+  hashtagsText: {
+    ...Typography.bodySmall,
+    color: Colors.primary,
+  },
+  enhancedText: {
+    ...Typography.body,
+    color: Colors.text,
+    lineHeight: 22,
+  },
+  placeholderText: {
+    ...Typography.bodySmall,
+    color: Colors.textMuted,
+    textAlign: 'center',
+  },
+  aiModalActions: {
+    flexDirection: 'row',
+    gap: Spacing.md,
+  },
+  regenerateButton: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: Spacing.xs,
+    backgroundColor: Colors.surface,
+    padding: Spacing.md,
+    borderRadius: BorderRadius.md,
+    borderWidth: 1,
+    borderColor: Colors.primary,
+  },
+  regenerateText: {
+    ...Typography.body,
+    color: Colors.primary,
+    fontWeight: '600',
+  },
+  useButton: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: Spacing.xs,
+    backgroundColor: Colors.primary,
+    padding: Spacing.md,
+    borderRadius: BorderRadius.md,
+  },
+  useButtonDisabled: {
+    backgroundColor: Colors.surfaceLight,
+  },
+  useButtonText: {
+    ...Typography.body,
+    color: Colors.background,
+    fontWeight: '600',
+  },
+  disabledText: {
+    color: Colors.textMuted,
   },
 });
