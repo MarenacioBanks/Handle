@@ -100,12 +100,14 @@ export default function CommandCenter() {
   const [unreadCount, setUnreadCount] = useState(3);
   const [selectedPriority, setSelectedPriority] = useState<Priority | 'all'>('all');
   const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [activeCallStatus, setActiveCallStatus] = useState<'none' | 'voice' | 'video'>('none');
 
   // Animation refs
   const pulseAnim = useRef(new Animated.Value(1)).current;
   const glowAnim = useRef(new Animated.Value(0.3)).current;
   const notificationPulse = useRef(new Animated.Value(1)).current;
   const scanLineAnim = useRef(new Animated.Value(0)).current;
+  const activeCallGlow = useRef(new Animated.Value(0.5)).current;
 
   const { generateText } = useTextGeneration();
 
@@ -181,6 +183,22 @@ export default function CommandCenter() {
         Animated.timing(scanLineAnim, {
           toValue: 0,
           duration: 0,
+          useNativeDriver: true,
+        }),
+      ])
+    ).start();
+
+    // Active call glow animation
+    Animated.loop(
+      Animated.sequence([
+        Animated.timing(activeCallGlow, {
+          toValue: 1,
+          duration: 1000,
+          useNativeDriver: true,
+        }),
+        Animated.timing(activeCallGlow, {
+          toValue: 0.5,
+          duration: 1000,
           useNativeDriver: true,
         }),
       ])
@@ -281,6 +299,18 @@ export default function CommandCenter() {
         type: 'video',
       },
     });
+  };
+
+  // Developer shortcut: Long press on status title to toggle active call simulation
+  const toggleActiveCallStatus = () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    if (activeCallStatus === 'none') {
+      setActiveCallStatus('video');
+    } else if (activeCallStatus === 'video') {
+      setActiveCallStatus('voice');
+    } else {
+      setActiveCallStatus('none');
+    }
   };
 
   const filteredActivities = activities.filter(
@@ -574,22 +604,57 @@ export default function CommandCenter() {
         {/* Communication Status */}
         <BlurView intensity={20} tint="dark" style={styles.glassCard}>
           <View style={styles.cardHeader}>
-            <View style={styles.cardTitleRow}>
+            <TouchableOpacity
+              onLongPress={toggleActiveCallStatus}
+              activeOpacity={0.7}
+              style={styles.cardTitleRow}
+            >
               <Animated.View
                 style={[
                   styles.statusDot,
                   {
-                    backgroundColor: Colors.primary,
-                    opacity: glowAnim,
+                    backgroundColor: activeCallStatus !== 'none' ? Colors.success : Colors.primary,
+                    opacity: activeCallStatus !== 'none' ? activeCallGlow : glowAnim,
                   },
                 ]}
               />
               <Text style={styles.cardTitle}>COMMUNICATION STATUS</Text>
-            </View>
+            </TouchableOpacity>
             <TouchableOpacity onPress={simulateIncomingCall}>
               <Ionicons name="add-circle" size={24} color={Colors.primary} />
             </TouchableOpacity>
           </View>
+
+          {/* Active Call Banner */}
+          {activeCallStatus !== 'none' && (
+            <Animated.View style={[styles.activeCallBanner, { opacity: activeCallGlow }]}>
+              <View style={styles.activeCallContent}>
+                <Animated.View
+                  style={[
+                    styles.activeCallPulse,
+                    { transform: [{ scale: notificationPulse }] },
+                  ]}
+                >
+                  <Ionicons
+                    name={activeCallStatus === 'video' ? 'videocam' : 'call'}
+                    size={18}
+                    color={Colors.success}
+                  />
+                </Animated.View>
+                <Text style={styles.activeCallText}>
+                  {activeCallStatus === 'video' ? 'Video Call Active' : 'Voice Call Active'}
+                </Text>
+              </View>
+              <TouchableOpacity
+                style={styles.returnToCallButton}
+                onPress={() =>
+                  router.push(activeCallStatus === 'video' ? '/video-call/active' : '/voice-call/active')
+                }
+              >
+                <Text style={styles.returnToCallText}>Return</Text>
+              </TouchableOpacity>
+            </Animated.View>
+          )}
 
           <View style={styles.statusGrid}>
             <View style={styles.statusItem}>
@@ -622,6 +687,61 @@ export default function CommandCenter() {
               </View>
               <Text style={styles.statusValue}>1</Text>
               <Text style={styles.statusLabel}>Missed</Text>
+            </View>
+          </View>
+
+          {/* Line Status Indicators */}
+          <View style={styles.lineStatusContainer}>
+            <View style={styles.lineStatusItem}>
+              <View style={styles.lineIndicator}>
+                <Animated.View
+                  style={[
+                    styles.lineIndicatorDot,
+                    {
+                      backgroundColor:
+                        activeCallStatus === 'video' ? Colors.success : Colors.textMuted,
+                      opacity: activeCallStatus === 'video' ? activeCallGlow : 0.5,
+                    },
+                  ]}
+                />
+                <Text
+                  style={[
+                    styles.lineLabel,
+                    activeCallStatus === 'video' && styles.lineLabelActive,
+                  ]}
+                >
+                  Line 1
+                </Text>
+              </View>
+              <Text style={styles.lineStatus}>
+                {activeCallStatus === 'video' ? 'Video Active' : 'Available'}
+              </Text>
+            </View>
+
+            <View style={styles.lineStatusItem}>
+              <View style={styles.lineIndicator}>
+                <Animated.View
+                  style={[
+                    styles.lineIndicatorDot,
+                    {
+                      backgroundColor:
+                        activeCallStatus === 'voice' ? Colors.success : Colors.textMuted,
+                      opacity: activeCallStatus === 'voice' ? activeCallGlow : 0.5,
+                    },
+                  ]}
+                />
+                <Text
+                  style={[
+                    styles.lineLabel,
+                    activeCallStatus === 'voice' && styles.lineLabelActive,
+                  ]}
+                >
+                  Line 2
+                </Text>
+              </View>
+              <Text style={styles.lineStatus}>
+                {activeCallStatus === 'voice' ? 'Voice Active' : 'Available'}
+              </Text>
             </View>
           </View>
         </BlurView>
@@ -1093,6 +1213,85 @@ const styles = StyleSheet.create({
     marginBottom: Spacing.xs,
   },
   quickActionText: {
+    ...Typography.caption,
+    color: Colors.textSecondary,
+  },
+  activeCallBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: Colors.success + '15',
+    borderWidth: 1,
+    borderColor: Colors.success + '40',
+    borderRadius: BorderRadius.md,
+    padding: Spacing.md,
+    marginBottom: Spacing.md,
+  },
+  activeCallContent: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
+  },
+  activeCallPulse: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: Colors.success + '20',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  activeCallText: {
+    ...Typography.body,
+    color: Colors.success,
+    fontWeight: '600',
+  },
+  returnToCallButton: {
+    backgroundColor: Colors.success,
+    paddingHorizontal: Spacing.md,
+    paddingVertical: Spacing.xs,
+    borderRadius: BorderRadius.sm,
+  },
+  returnToCallText: {
+    ...Typography.bodySmall,
+    color: Colors.background,
+    fontWeight: '600',
+  },
+  lineStatusContainer: {
+    flexDirection: 'row',
+    justifyContent: 'space-around',
+    marginTop: Spacing.md,
+    paddingTop: Spacing.md,
+    borderTopWidth: 1,
+    borderTopColor: Colors.border,
+  },
+  lineStatusItem: {
+    flex: 1,
+    alignItems: 'center',
+    gap: Spacing.xs,
+  },
+  lineIndicator: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.xs,
+  },
+  lineIndicatorDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    shadowColor: Colors.success,
+    shadowOffset: { width: 0, height: 0 },
+    shadowOpacity: 0.8,
+    shadowRadius: 4,
+  },
+  lineLabel: {
+    ...Typography.bodySmall,
+    color: Colors.textMuted,
+    fontWeight: '600',
+  },
+  lineLabelActive: {
+    color: Colors.success,
+  },
+  lineStatus: {
     ...Typography.caption,
     color: Colors.textSecondary,
   },
