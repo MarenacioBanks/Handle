@@ -154,7 +154,32 @@ export default function Profile() {
             <Ionicons name="chevron-forward" size={20} color={Colors.textMuted} />
           </TouchableOpacity>
 
-          <TouchableOpacity style={styles.settingItem}>
+          <TouchableOpacity
+            style={styles.settingItem}
+            onPress={() => router.push('/identity-hub')}
+          >
+            <View style={styles.settingIcon}>
+              <Ionicons name="card" size={20} color={Colors.primary} />
+            </View>
+            <Text style={styles.settingText}>Identity Hub</Text>
+            <Ionicons name="chevron-forward" size={20} color={Colors.textMuted} />
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.settingItem}
+            onPress={() => router.push('/service-status')}
+          >
+            <View style={styles.settingIcon}>
+              <Ionicons name="pulse" size={20} color={Colors.primary} />
+            </View>
+            <Text style={styles.settingText}>Service Status</Text>
+            <Ionicons name="chevron-forward" size={20} color={Colors.textMuted} />
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.settingItem}
+            onPress={() => router.push('/security-settings')}
+          >
             <View style={styles.settingIcon}>
               <Ionicons name="shield-checkmark" size={20} color={Colors.primary} />
             </View>

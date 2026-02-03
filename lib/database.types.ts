@@ -7,6 +7,11 @@ export interface Database {
           handle: string;
           full_name: string;
           avatar_url: string | null;
+          qr_background_url: string | null;
+          verified: boolean;
+          ghost_mode: boolean;
+          ping_level: 'all' | 'connections' | 'priority';
+          biometric_enabled: boolean;
           created_at: string;
         };
         Insert: {
@@ -14,6 +19,11 @@ export interface Database {
           handle: string;
           full_name: string;
           avatar_url?: string | null;
+          qr_background_url?: string | null;
+          verified?: boolean;
+          ghost_mode?: boolean;
+          ping_level?: 'all' | 'connections' | 'priority';
+          biometric_enabled?: boolean;
           created_at?: string;
         };
         Update: {
@@ -21,6 +31,11 @@ export interface Database {
           handle?: string;
           full_name?: string;
           avatar_url?: string | null;
+          qr_background_url?: string | null;
+          verified?: boolean;
+          ghost_mode?: boolean;
+          ping_level?: 'all' | 'connections' | 'priority';
+          biometric_enabled?: boolean;
           created_at?: string;
         };
       };
@@ -81,21 +96,30 @@ export interface Database {
           id: string;
           user_id: string;
           service_type: 'email' | 'social_media';
+          service_name: string;
           service_identifier: string;
+          status: 'active' | 'needs_reauth' | 'disconnected';
+          last_sync: string | null;
           connected_at: string;
         };
         Insert: {
           id?: string;
           user_id: string;
           service_type: 'email' | 'social_media';
+          service_name: string;
           service_identifier: string;
+          status?: 'active' | 'needs_reauth' | 'disconnected';
+          last_sync?: string | null;
           connected_at?: string;
         };
         Update: {
           id?: string;
           user_id?: string;
           service_type?: 'email' | 'social_media';
+          service_name?: string;
           service_identifier?: string;
+          status?: 'active' | 'needs_reauth' | 'disconnected';
+          last_sync?: string | null;
           connected_at?: string;
         };
       };

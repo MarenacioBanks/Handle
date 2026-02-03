@@ -79,14 +79,44 @@ export default function OnboardingScreen() {
     setIsSearching(true);
     setIsHandleAvailable(null);
 
-    // Simulate database search
-    setTimeout(() => {
-      // TODO: Implement real database search once Supabase is connected
-      const available = !['admin', 'handle', 'user', 'test'].includes(searchQuery.toLowerCase());
+    try {
+      // Check if Supabase is configured
+      const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL;
+
+      if (!supabaseUrl) {
+        // Fallback to mock search if Supabase not connected
+        setTimeout(() => {
+          const available = !['admin', 'handle', 'user', 'test'].includes(searchQuery.toLowerCase());
+          setIsHandleAvailable(available);
+          setIsSearching(false);
+          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+        }, 800);
+        return;
+      }
+
+      // Real Supabase search
+      const { supabase } = await import('@/lib/supabase');
+      const { data, error } = await supabase
+        .from('users')
+        .select('handle')
+        .eq('handle', searchQuery.toLowerCase())
+        .maybeSingle();
+
+      if (error && error.code !== 'PGRST116') {
+        console.error('Error checking handle:', error);
+        throw error;
+      }
+
+      const available = !data;
       setIsHandleAvailable(available);
       setIsSearching(false);
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    }, 800);
+    } catch (error) {
+      console.error('Error searching handle:', error);
+      setIsSearching(false);
+      // Fallback to available for demo purposes
+      setIsHandleAvailable(true);
+    }
   };
 
   useEffect(() => {
@@ -99,16 +129,49 @@ export default function OnboardingScreen() {
     return () => clearTimeout(timer);
   }, [handle]);
 
-  const claimHandle = () => {
+  const claimHandle = async () => {
     if (!isHandleAvailable || !handle) return;
 
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+
     // Animate connection lines
     Animated.timing(connectionAnim, {
       toValue: 1,
       duration: 1000,
       useNativeDriver: true,
-    }).start(() => {
+    }).start(async () => {
+      try {
+        // Save handle to Supabase if configured
+        const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL;
+        if (supabaseUrl) {
+          const { supabase } = await import('@/lib/supabase');
+
+          // Get current user
+          const { data: { user } } = await supabase.auth.getUser();
+
+          if (user) {
+            // Create or update user record with handle
+            const { error } = await supabase
+              .from('users')
+              .upsert({
+                id: user.id,
+                handle: handle.toLowerCase(),
+                full_name: user.user_metadata.full_name || handle,
+                verified: false,
+                ghost_mode: false,
+                ping_level: 'connections',
+                biometric_enabled: false,
+              });
+
+            if (error) {
+              console.error('Error claiming handle:', error);
+            }
+          }
+        }
+      } catch (error) {
+        console.error('Error saving handle:', error);
+      }
+
       setStep('services');
     });
   };
