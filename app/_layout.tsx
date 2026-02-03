@@ -1,9 +1,27 @@
-import { Stack } from "expo-router";
+import { Stack } from 'expo-router';
+import { useEffect } from 'react';
+import * as SplashScreen from 'expo-splash-screen';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
+
+SplashScreen.preventAutoHideAsync();
 
 export default function RootLayout() {
+  useEffect(() => {
+    SplashScreen.hideAsync();
+  }, []);
+
   return (
-    <Stack>
-      <Stack.Screen name="index" options={{ headerShown: false }} />
-    </Stack>
+    <SafeAreaProvider>
+      <Stack screenOptions={{ headerShown: false }}>
+        <Stack.Screen name="(tabs)" />
+        <Stack.Screen name="profile-setup" />
+        <Stack.Screen name="chat/[id]" />
+        <Stack.Screen name="ping/[id]" />
+        <Stack.Screen name="post/[id]" />
+        <Stack.Screen name="voice-call/[id]" />
+        <Stack.Screen name="video-call/[id]" />
+        <Stack.Screen name="email/[id]" />
+      </Stack>
+    </SafeAreaProvider>
   );
 }

@@ -1,0 +1,62 @@
+export const Colors = {
+  background: '#0F172A', // Command Blue-Black
+  surface: '#1E293B',
+  surfaceLight: '#334155',
+  primary: '#06B6D4', // Electric Cyan
+  primaryDark: '#0891B2',
+  text: '#F8FAFC',
+  textSecondary: '#94A3B8',
+  textMuted: '#64748B',
+  border: '#475569',
+  success: '#10B981',
+  error: '#EF4444',
+  warning: '#F59E0B',
+  glassBg: 'rgba(30, 41, 59, 0.8)',
+  glassBlur: 'rgba(30, 41, 59, 0.6)',
+};
+
+export const Spacing = {
+  xs: 4,
+  sm: 8,
+  md: 16,
+  lg: 24,
+  xl: 32,
+  xxl: 48,
+};
+
+export const BorderRadius = {
+  sm: 8,
+  md: 12,
+  lg: 16,
+  xl: 24,
+  full: 9999,
+};
+
+export const Typography = {
+  h1: {
+    fontSize: 32,
+    fontWeight: '700' as const,
+    letterSpacing: -0.5,
+  },
+  h2: {
+    fontSize: 24,
+    fontWeight: '600' as const,
+    letterSpacing: -0.3,
+  },
+  h3: {
+    fontSize: 20,
+    fontWeight: '600' as const,
+  },
+  body: {
+    fontSize: 16,
+    fontWeight: '400' as const,
+  },
+  bodySmall: {
+    fontSize: 14,
+    fontWeight: '400' as const,
+  },
+  caption: {
+    fontSize: 12,
+    fontWeight: '400' as const,
+  },
+};
