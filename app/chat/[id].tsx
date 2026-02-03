@@ -104,7 +104,7 @@ export default function ChatScreen() {
     }
   };
 
-  const useSmartReply = (reply: string) => {
+  const handleSmartReply = (reply: string) => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     setInputText(reply);
   };
@@ -199,7 +199,7 @@ export default function ChatScreen() {
               <TouchableOpacity
                 key={index}
                 style={styles.smartReplyButton}
-                onPress={() => useSmartReply(reply)}
+                onPress={() => handleSmartReply(reply)}
               >
                 <Text style={styles.smartReplyText}>{reply}</Text>
               </TouchableOpacity>

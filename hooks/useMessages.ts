@@ -1,0 +1,104 @@
+import { useEffect, useState } from 'react';
+import { supabase } from '@/lib/supabase';
+import { Database } from '@/lib/database.types';
+import * as Haptics from 'expo-haptics';
+
+type Message = Database['public']['Tables']['messages']['Row'];
+
+export function useMessages(userId: string, otherUserId: string) {
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState<Error | null>(null);
+
+  useEffect(() => {
+    // Fetch initial messages
+    const fetchMessages = async () => {
+      try {
+        const { data, error } = await supabase
+          .from('messages')
+          .select('*')
+          .or(
+            `and(sender_id.eq.${userId},receiver_id.eq.${otherUserId}),and(sender_id.eq.${otherUserId},receiver_id.eq.${userId})`
+          )
+          .order('created_at', { ascending: true });
+
+        if (error) throw error;
+        setMessages(data || []);
+      } catch (err) {
+        setError(err as Error);
+        console.error('Error fetching messages:', err);
+      } finally {
+        setIsLoading(false);
+      }
+    };
+
+    fetchMessages();
+
+    // Subscribe to real-time updates
+    const channel = supabase
+      .channel('messages-changes')
+      .on(
+        'postgres_changes',
+        {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'messages',
+          filter: `or(and(sender_id.eq.${userId},receiver_id.eq.${otherUserId}),and(sender_id.eq.${otherUserId},receiver_id.eq.${userId}))`,
+        },
+        (payload) => {
+          setMessages((prev) => [...prev, payload.new as Message]);
+          // Haptic feedback for new message
+          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: 'UPDATE',
+          schema: 'public',
+          table: 'messages',
+        },
+        (payload) => {
+          setMessages((prev) =>
+            prev.map((msg) => (msg.id === payload.new.id ? (payload.new as Message) : msg))
+          );
+        }
+      )
+      .subscribe();
+
+    return () => {
+      channel.unsubscribe();
+    };
+  }, [userId, otherUserId]);
+
+  const sendMessage = async (content: string) => {
+    try {
+      const { error } = await supabase.from('messages').insert({
+        sender_id: userId,
+        receiver_id: otherUserId,
+        content,
+      });
+
+      if (error) throw error;
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    } catch (err) {
+      console.error('Error sending message:', err);
+      throw err;
+    }
+  };
+
+  const markAsRead = async (messageId: string) => {
+    try {
+      const { error } = await supabase
+        .from('messages')
+        .update({ read_at: new Date().toISOString() })
+        .eq('id', messageId);
+
+      if (error) throw error;
+    } catch (err) {
+      console.error('Error marking message as read:', err);
+    }
+  };
+
+  return { messages, isLoading, error, sendMessage, markAsRead };
+}
