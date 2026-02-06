@@ -19,6 +19,7 @@ import * as Haptics from 'expo-haptics';
 import { useTextGeneration } from '@fastshot/ai';
 import { AIThinkingIndicator } from '@/components/ai/AIThinkingIndicator';
 import { PersonaToggle, Persona } from '@/components/PersonaToggle';
+import { NetworkPulseIndicator } from '@/components/network/NetworkPulseIndicator';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 
@@ -346,7 +347,10 @@ export default function CommandCenter() {
 
       {/* Header */}
       <View style={styles.header}>
-        <Text style={styles.title}>Command Center</Text>
+        <View style={styles.headerLeft}>
+          <Text style={styles.title}>Command Center</Text>
+          <NetworkPulseIndicator showLabel={false} size="medium" />
+        </View>
         <TouchableOpacity onPress={handleNotifications} style={styles.notificationButton}>
           <Ionicons name="notifications-outline" size={24} color={Colors.text} />
           {unreadCount > 0 && (
@@ -907,6 +911,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingHorizontal: Spacing.lg,
     paddingVertical: Spacing.md,
+  },
+  headerLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.md,
   },
   title: {
     ...Typography.h1,
