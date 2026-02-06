@@ -1,4 +1,5 @@
 import { realtimeService, CallSignal } from './realtime';
+import { isSupabaseConfigured } from './supabase';
 import * as Haptics from 'expo-haptics';
 
 export type CallState = 'idle' | 'initiating' | 'ringing' | 'connected' | 'ended';
@@ -47,6 +48,10 @@ class WebRTCService {
     onCallStateChange: (state: CallState) => void,
     onEncryptionVerified: (verified: boolean) => void
   ) {
+    if (!isSupabaseConfigured) {
+      console.warn('[WebRTC] Call signaling unavailable — Supabase not configured');
+      return;
+    }
     // Setup call signaling
     await realtimeService.initializeCallSignaling(userId, async (signal) => {
       await this.handleSignal(signal, onRemoteStream, onCallStateChange, onEncryptionVerified);
@@ -85,7 +90,8 @@ class WebRTCService {
       const offer = await this.peerConnection.createOffer();
       await this.peerConnection.setLocalDescription(offer);
 
-      const { data: userData } = await (await import('./supabase')).supabase.auth.getUser();
+      const { supabase: sb } = await import('./supabase');
+      const userData = sb ? (await sb.auth.getUser()).data : { user: null };
       const fromHandle = userData?.user?.user_metadata?.handle || '@user';
 
       const signal: CallSignal = {
@@ -155,13 +161,14 @@ class WebRTCService {
         const answer = await this.peerConnection.createAnswer();
         await this.peerConnection.setLocalDescription(answer);
 
-        const { data: userData } = await (await import('./supabase')).supabase.auth.getUser();
+        const { supabase: sb2 } = await import('./supabase');
+        const answerUserData = sb2 ? (await sb2.auth.getUser()).data : { user: null };
 
         const answerSignal: CallSignal = {
           type: 'answer',
-          from_user_id: userData?.user?.id || '',
+          from_user_id: answerUserData?.user?.id || '',
           to_user_id: callSignal.from_user_id,
-          from_handle: userData?.user?.user_metadata?.handle || '@user',
+          from_handle: answerUserData?.user?.user_metadata?.handle || '@user',
           to_handle: callSignal.from_handle,
           call_type: callSignal.call_type,
           sdp: answer.sdp,
@@ -305,13 +312,14 @@ class WebRTCService {
 
     // Send hangup signal
     if (this.remoteUserId) {
-      const { data: userData } = await (await import('./supabase')).supabase.auth.getUser();
+      const { supabase: sb3 } = await import('./supabase');
+      const hangupUserData = sb3 ? (await sb3.auth.getUser()).data : { user: null };
 
       const hangupSignal: CallSignal = {
         type: 'hangup',
-        from_user_id: userData?.user?.id || '',
+        from_user_id: hangupUserData?.user?.id || '',
         to_user_id: this.remoteUserId,
-        from_handle: userData?.user?.user_metadata?.handle || '@user',
+        from_handle: hangupUserData?.user?.user_metadata?.handle || '@user',
         to_handle: '@user',
         call_type: this.currentCallType || 'voice',
       };

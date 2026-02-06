@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { supabase } from '@/lib/supabase';
+import { supabase, isSupabaseConfigured } from '@/lib/supabase';
 import { Database } from '@/lib/database.types';
 import * as Haptics from 'expo-haptics';
 
@@ -14,10 +14,16 @@ export function usePings(userId: string) {
   const [error, setError] = useState<Error | null>(null);
 
   useEffect(() => {
+    const client = supabase;
+    if (!isSupabaseConfigured || !client) {
+      setIsLoading(false);
+      return;
+    }
+
     // Fetch initial pings
     const fetchPings = async () => {
       try {
-        const { data, error } = await supabase
+        const { data, error } = await client
           .from('pings')
           .select(
             `
@@ -42,7 +48,7 @@ export function usePings(userId: string) {
     fetchPings();
 
     // Subscribe to real-time updates
-    const channel = supabase
+    const channel = client
       .channel('pings-changes')
       .on(
         'postgres_changes',
@@ -54,7 +60,7 @@ export function usePings(userId: string) {
         },
         async (payload) => {
           // Fetch the full ping with user data
-          const { data } = await supabase
+          const { data } = await client
             .from('pings')
             .select(
               `
@@ -94,8 +100,10 @@ export function usePings(userId: string) {
   }, [userId]);
 
   const sendPing = async (toUserId: string, message: string) => {
+    const client = supabase;
+    if (!client) throw new Error('Cloud backend not configured');
     try {
-      const { error } = await supabase.from('pings').insert({
+      const { error } = await client.from('pings').insert({
         from_user_id: userId,
         to_user_id: toUserId,
         message,
@@ -110,8 +118,10 @@ export function usePings(userId: string) {
   };
 
   const markAsRead = async (pingId: string) => {
+    const client = supabase;
+    if (!client) return;
     try {
-      const { error } = await supabase
+      const { error } = await client
         .from('pings')
         .update({ read_at: new Date().toISOString() })
         .eq('id', pingId);

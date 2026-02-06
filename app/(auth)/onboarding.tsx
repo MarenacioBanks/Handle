@@ -96,6 +96,11 @@ export default function OnboardingScreen() {
 
       // Real Supabase search
       const { supabase } = await import('@/lib/supabase');
+      if (!supabase) {
+        setIsHandleAvailable(true);
+        setIsSearching(false);
+        return;
+      }
       const { data, error } = await supabase
         .from('users')
         .select('handle')
@@ -145,6 +150,7 @@ export default function OnboardingScreen() {
         const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL;
         if (supabaseUrl) {
           const { supabase } = await import('@/lib/supabase');
+          if (!supabase) throw new Error('Supabase client not available');
 
           // Get current user
           const { data: { user } } = await supabase.auth.getUser();

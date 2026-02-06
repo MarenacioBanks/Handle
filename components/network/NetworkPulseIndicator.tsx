@@ -14,7 +14,20 @@ export function NetworkPulseIndicator({ showLabel = false, size = 'small' }: Net
   const pulseAnim = useRef(new Animated.Value(1)).current;
   const glowAnim = useRef(new Animated.Value(0.3)).current;
 
+  const isUnconfigured = metrics.quality === 'unconfigured';
+
   useEffect(() => {
+    // When unconfigured, show a static amber glow — no rhythmic pulse
+    if (isUnconfigured) {
+      pulseAnim.setValue(1);
+      Animated.timing(glowAnim, {
+        toValue: 0.6,
+        duration: 600,
+        useNativeDriver: true,
+      }).start();
+      return;
+    }
+
     // Create different animation patterns based on network quality
     const createPulseAnimation = () => {
       const duration = getPulseDuration(metrics.quality);
@@ -65,7 +78,7 @@ export function NetworkPulseIndicator({ showLabel = false, size = 'small' }: Net
       pulseAnimation.stop();
       glowAnimation.stop();
     };
-  }, [metrics.quality]);
+  }, [metrics.quality, isUnconfigured]);
 
   const getPulseDuration = (quality: NetworkQuality): number => {
     switch (quality) {
@@ -78,6 +91,8 @@ export function NetworkPulseIndicator({ showLabel = false, size = 'small' }: Net
       case 'poor':
         return 1500;
       case 'offline':
+        return 2000;
+      case 'unconfigured':
         return 2000;
     }
   };
@@ -94,6 +109,8 @@ export function NetworkPulseIndicator({ showLabel = false, size = 'small' }: Net
         return { scale: 1.3, irregular: true };
       case 'offline':
         return { scale: 1.05, irregular: true };
+      case 'unconfigured':
+        return { scale: 1.0, irregular: false };
     }
   };
 
@@ -109,6 +126,8 @@ export function NetworkPulseIndicator({ showLabel = false, size = 'small' }: Net
         return Colors.error;
       case 'offline':
         return Colors.textMuted;
+      case 'unconfigured':
+        return Colors.warningAmber;
     }
   };
 
@@ -124,6 +143,8 @@ export function NetworkPulseIndicator({ showLabel = false, size = 'small' }: Net
         return 'warning';
       case 'offline':
         return 'cloud-offline';
+      case 'unconfigured':
+        return 'link-outline';
     }
   };
 
@@ -139,6 +160,8 @@ export function NetworkPulseIndicator({ showLabel = false, size = 'small' }: Net
         return 'Poor Signal';
       case 'offline':
         return 'Offline';
+      case 'unconfigured':
+        return 'Config Required';
     }
   };
 
@@ -157,31 +180,35 @@ export function NetworkPulseIndicator({ showLabel = false, size = 'small' }: Net
               height: dotSize * 3,
               borderRadius: (dotSize * 3) / 2,
               backgroundColor: color,
-              opacity: glowAnim.interpolate({
-                inputRange: [0, 1],
-                outputRange: [0.1, 0.3],
-              }),
+              opacity: isUnconfigured
+                ? 0.25
+                : glowAnim.interpolate({
+                    inputRange: [0, 1],
+                    outputRange: [0.1, 0.3],
+                  }),
             },
           ]}
         />
 
-        {/* Pulse ring */}
-        <Animated.View
-          style={[
-            styles.pulse,
-            {
-              width: dotSize * 2,
-              height: dotSize * 2,
-              borderRadius: dotSize,
-              borderColor: color,
-              transform: [{ scale: pulseAnim }],
-              opacity: pulseAnim.interpolate({
-                inputRange: [1, 1.5],
-                outputRange: [0.5, 0],
-              }),
-            },
-          ]}
-        />
+        {/* Pulse ring — hidden when unconfigured (static state) */}
+        {!isUnconfigured && (
+          <Animated.View
+            style={[
+              styles.pulse,
+              {
+                width: dotSize * 2,
+                height: dotSize * 2,
+                borderRadius: dotSize,
+                borderColor: color,
+                transform: [{ scale: pulseAnim }],
+                opacity: pulseAnim.interpolate({
+                  inputRange: [1, 1.5],
+                  outputRange: [0.5, 0],
+                }),
+              },
+            ]}
+          />
+        )}
 
         {/* Core dot */}
         <View
@@ -192,12 +219,13 @@ export function NetworkPulseIndicator({ showLabel = false, size = 'small' }: Net
               height: dotSize,
               borderRadius: dotSize / 2,
               backgroundColor: color,
+              shadowColor: color,
             },
           ]}
         />
 
-        {/* Icon overlay for poor/offline */}
-        {(metrics.quality === 'poor' || metrics.quality === 'offline') && (
+        {/* Icon overlay for poor/offline/unconfigured */}
+        {(metrics.quality === 'poor' || metrics.quality === 'offline' || metrics.quality === 'unconfigured') && (
           <View style={styles.iconOverlay}>
             <Ionicons name={getStatusIcon(metrics.quality)} size={dotSize - 2} color={color} />
           </View>
@@ -207,7 +235,7 @@ export function NetworkPulseIndicator({ showLabel = false, size = 'small' }: Net
       {showLabel && (
         <View style={styles.labelContainer}>
           <Text style={[styles.label, { color }]}>{getStatusLabel(metrics.quality)}</Text>
-          {metrics.latency > 0 && (
+          {metrics.latency > 0 && !isUnconfigured && (
             <Text style={styles.latencyText}>{metrics.latency}ms</Text>
           )}
         </View>
@@ -235,7 +263,6 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   dot: {
-    shadowColor: Colors.primary,
     shadowOffset: { width: 0, height: 0 },
     shadowOpacity: 0.8,
     shadowRadius: 4,

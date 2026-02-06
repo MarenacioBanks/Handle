@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { supabase } from '@/lib/supabase';
+import { supabase, isSupabaseConfigured } from '@/lib/supabase';
 import { Database } from '@/lib/database.types';
 
 type User = Database['public']['Tables']['users']['Row'];
@@ -10,16 +10,22 @@ export function useUser() {
   const [error, setError] = useState<Error | null>(null);
 
   useEffect(() => {
+    const client = supabase;
+    if (!isSupabaseConfigured || !client) {
+      setIsLoading(false);
+      return;
+    }
+
     // Get current user
     const fetchUser = async () => {
       try {
-        const { data: { user: authUser }, error: authError } = await supabase.auth.getUser();
+        const { data: { user: authUser }, error: authError } = await client.auth.getUser();
 
         if (authError) throw authError;
 
         if (authUser) {
           // Fetch user profile
-          const { data, error: profileError } = await supabase
+          const { data, error: profileError } = await client
             .from('users')
             .select('*')
             .eq('id', authUser.id)
@@ -42,11 +48,11 @@ export function useUser() {
     fetchUser();
 
     // Subscribe to auth changes
-    const { data: { subscription } } = supabase.auth.onAuthStateChange(
+    const { data: { subscription } } = client.auth.onAuthStateChange(
       async (event, session) => {
         if (event === 'SIGNED_IN' && session?.user) {
           // Fetch user profile
-          const { data } = await supabase
+          const { data } = await client
             .from('users')
             .select('*')
             .eq('id', session.user.id)
@@ -65,10 +71,14 @@ export function useUser() {
   }, []);
 
   const updateUser = async (updates: Partial<User>) => {
+    const client = supabase;
+    if (!client) {
+      throw new Error('Cloud backend not configured');
+    }
     try {
       if (!user) throw new Error('No user logged in');
 
-      const { error } = await supabase
+      const { error } = await client
         .from('users')
         .update(updates)
         .eq('id', user.id);

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { supabase } from '@/lib/supabase';
+import { supabase, isSupabaseConfigured } from '@/lib/supabase';
 import { Database } from '@/lib/database.types';
 import * as Haptics from 'expo-haptics';
 
@@ -11,7 +11,8 @@ export function useServiceConnections(userId: string) {
   const [error, setError] = useState<Error | null>(null);
 
   useEffect(() => {
-    if (!userId) {
+    const client = supabase;
+    if (!userId || !isSupabaseConfigured || !client) {
       setIsLoading(false);
       return;
     }
@@ -19,7 +20,7 @@ export function useServiceConnections(userId: string) {
     // Fetch initial service connections
     const fetchServices = async () => {
       try {
-        const { data, error } = await supabase
+        const { data, error } = await client
           .from('service_connections')
           .select('*')
           .eq('user_id', userId)
@@ -38,7 +39,7 @@ export function useServiceConnections(userId: string) {
     fetchServices();
 
     // Subscribe to real-time updates
-    const channel = supabase
+    const channel = client
       .channel('service-connections-changes')
       .on(
         'postgres_changes',
@@ -75,8 +76,10 @@ export function useServiceConnections(userId: string) {
     serviceName: string,
     serviceIdentifier: string
   ) => {
+    const client = supabase;
+    if (!client) throw new Error('Cloud backend not configured');
     try {
-      const { error } = await supabase.from('service_connections').insert({
+      const { error } = await client.from('service_connections').insert({
         user_id: userId,
         service_type: serviceType,
         service_name: serviceName,
@@ -94,8 +97,10 @@ export function useServiceConnections(userId: string) {
   };
 
   const disconnectService = async (serviceId: string) => {
+    const client = supabase;
+    if (!client) throw new Error('Cloud backend not configured');
     try {
-      const { error } = await supabase
+      const { error } = await client
         .from('service_connections')
         .update({ status: 'disconnected' })
         .eq('id', serviceId);
@@ -112,8 +117,10 @@ export function useServiceConnections(userId: string) {
     serviceId: string,
     status: 'active' | 'needs_reauth' | 'disconnected'
   ) => {
+    const client = supabase;
+    if (!client) throw new Error('Cloud backend not configured');
     try {
-      const { error } = await supabase
+      const { error } = await client
         .from('service_connections')
         .update({ status, last_sync: new Date().toISOString() })
         .eq('id', serviceId);

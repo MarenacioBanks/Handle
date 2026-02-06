@@ -1,4 +1,4 @@
-import { supabase } from './supabase';
+import { supabase, isSupabaseConfigured } from './supabase';
 import { RealtimeChannel } from '@supabase/supabase-js';
 import * as Haptics from 'expo-haptics';
 
@@ -50,6 +50,11 @@ class RealtimeService {
    * Initialize real-time messaging channel
    */
   async initializeMessaging(userId: string, onMessage: (message: RealtimeMessage) => void) {
+    if (!isSupabaseConfigured || !supabase) {
+      console.warn('[Realtime] Messaging unavailable — Supabase not configured');
+      return null;
+    }
+
     this.currentUserId = userId;
 
     // Subscribe to messages for this user
@@ -96,6 +101,11 @@ class RealtimeService {
     initialStatus: PresenceStatus,
     onPresenceChange: (states: Record<string, PresenceState>) => void
   ) {
+    if (!isSupabaseConfigured || !supabase) {
+      console.warn('[Realtime] Presence unavailable — Supabase not configured');
+      return null;
+    }
+
     this.currentUserId = userId;
 
     this.presenceChannel = supabase.channel('online-users', {
@@ -167,6 +177,11 @@ class RealtimeService {
     mediaUri?: string,
     voiceDuration?: number
   ): Promise<RealtimeMessage | null> {
+    if (!isSupabaseConfigured || !supabase) {
+      console.warn('[Realtime] Send message unavailable — Supabase not configured');
+      return null;
+    }
+
     if (!this.currentUserId) {
       throw new Error('User not initialized');
     }
@@ -205,6 +220,7 @@ class RealtimeService {
    * Mark message as delivered
    */
   async markMessageDelivered(messageId: string) {
+    if (!supabase) return;
     await supabase
       .from('messages')
       .update({
@@ -218,6 +234,7 @@ class RealtimeService {
    * Mark message as read
    */
   async markMessageRead(messageId: string) {
+    if (!supabase) return;
     await supabase
       .from('messages')
       .update({
@@ -231,7 +248,7 @@ class RealtimeService {
    * Get conversation messages
    */
   async getConversationMessages(otherUserId: string): Promise<RealtimeMessage[]> {
-    if (!this.currentUserId) return [];
+    if (!isSupabaseConfigured || !supabase || !this.currentUserId) return [];
 
     const { data, error } = await supabase
       .from('messages')
@@ -256,6 +273,11 @@ class RealtimeService {
     userId: string,
     onSignal: (signal: CallSignal) => void
   ) {
+    if (!isSupabaseConfigured || !supabase) {
+      console.warn('[Realtime] Call signaling unavailable — Supabase not configured');
+      return null;
+    }
+
     this.currentUserId = userId;
 
     this.callChannel = supabase
@@ -290,6 +312,11 @@ class RealtimeService {
    * Cleanup channels
    */
   async cleanup() {
+    if (!supabase) {
+      this.currentUserId = null;
+      return;
+    }
+
     if (this.messageChannel) {
       await supabase.removeChannel(this.messageChannel);
       this.messageChannel = null;
@@ -315,6 +342,8 @@ class RealtimeService {
     conversationId: string,
     onTyping: (userId: string, isTyping: boolean) => void
   ) {
+    if (!supabase) return null;
+
     const channel = supabase.channel(`typing:${conversationId}`);
 
     channel
@@ -330,7 +359,7 @@ class RealtimeService {
    * Broadcast typing status
    */
   async sendTypingStatus(conversationId: string, isTyping: boolean) {
-    if (!this.currentUserId) return;
+    if (!this.currentUserId || !supabase) return;
 
     const channel = supabase.channel(`typing:${conversationId}`);
     await channel.send({

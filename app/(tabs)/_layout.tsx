@@ -6,6 +6,7 @@ import { Colors, Spacing } from '@/constants/theme';
 import { router } from 'expo-router';
 import * as Haptics from 'expo-haptics';
 import { DynamicDataStreams } from '@/components/tactical/DynamicDataStreams';
+import { ConnectionStatusBanner } from '@/components/network/ConnectionStatusBanner';
 
 function PingButton() {
   const handlePress = () => {
@@ -28,6 +29,7 @@ export default function TabLayout() {
   return (
     <View style={{ flex: 1 }}>
       <DynamicDataStreams />
+      <ConnectionStatusBanner />
       <Tabs
         screenOptions={{
           headerShown: false,

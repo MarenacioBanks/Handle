@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { supabase } from '@/lib/supabase';
+import { supabase, isSupabaseConfigured } from '@/lib/supabase';
 import { Database } from '@/lib/database.types';
 
 type FeedItem = Database['public']['Tables']['feed_items']['Row'] & {
@@ -12,10 +12,16 @@ export function useFeed(limit: number = 20) {
   const [error, setError] = useState<Error | null>(null);
 
   useEffect(() => {
+    const client = supabase;
+    if (!isSupabaseConfigured || !client) {
+      setIsLoading(false);
+      return;
+    }
+
     // Fetch initial feed items
     const fetchFeed = async () => {
       try {
-        const { data, error } = await supabase
+        const { data, error } = await client
           .from('feed_items')
           .select(
             `
@@ -39,7 +45,7 @@ export function useFeed(limit: number = 20) {
     fetchFeed();
 
     // Subscribe to real-time updates
-    const channel = supabase
+    const channel = client
       .channel('feed-changes')
       .on(
         'postgres_changes',
@@ -50,7 +56,7 @@ export function useFeed(limit: number = 20) {
         },
         async (payload) => {
           // Fetch the full feed item with user data
-          const { data } = await supabase
+          const { data } = await client
             .from('feed_items')
             .select(
               `
@@ -87,8 +93,10 @@ export function useFeed(limit: number = 20) {
   }, [limit]);
 
   const createPost = async (content: string, userId: string, mediaUrl?: string) => {
+    const client = supabase;
+    if (!client) throw new Error('Cloud backend not configured');
     try {
-      const { error } = await supabase.from('feed_items').insert({
+      const { error } = await client.from('feed_items').insert({
         user_id: userId,
         content,
         media_url: mediaUrl || null,
@@ -102,16 +110,18 @@ export function useFeed(limit: number = 20) {
   };
 
   const likePost = async (postId: string) => {
+    const client = supabase;
+    if (!client) return;
     try {
       // Get current likes count
-      const { data: currentPost } = await supabase
+      const { data: currentPost } = await client
         .from('feed_items')
         .select('likes_count')
         .eq('id', postId)
         .single();
 
       if (currentPost) {
-        const { error } = await supabase
+        const { error } = await client
           .from('feed_items')
           .update({ likes_count: currentPost.likes_count + 1 })
           .eq('id', postId);

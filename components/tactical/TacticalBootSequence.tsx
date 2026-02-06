@@ -9,6 +9,7 @@ import { Colors, Spacing, Typography } from '@/constants/theme';
 import { useEffect, useRef, useState } from 'react';
 import { BlurView } from 'expo-blur';
 import * as Haptics from 'expo-haptics';
+import { isSupabaseConfigured } from '@/lib/supabase';
 
 const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
 
@@ -25,13 +26,21 @@ export function TacticalBootSequence({ onComplete }: TacticalBootSequenceProps) 
   const glowAnim = useRef(new Animated.Value(0.3)).current;
   const progressAnim = useRef(new Animated.Value(0)).current;
 
-  const bootSteps = [
-    'INITIALIZING SECURE CHANNEL...',
-    'VERIFYING ENCRYPTION KEYS...',
-    'ESTABLISHING TACTICAL LINK...',
-    'LOADING COMMAND PROTOCOLS...',
-    'SYSTEM READY',
-  ];
+  const bootSteps = isSupabaseConfigured
+    ? [
+        'INITIALIZING SECURE CHANNEL...',
+        'VERIFYING ENCRYPTION KEYS...',
+        'ESTABLISHING TACTICAL LINK...',
+        'LOADING COMMAND PROTOCOLS...',
+        'SYSTEM READY',
+      ]
+    : [
+        'INITIALIZING SECURE CHANNEL...',
+        'CLOUD BACKEND — PENDING CONFIG',
+        'LOADING LOCAL PROTOCOLS...',
+        'ENTERING PROTOTYPE MODE...',
+        'LOCAL MODE ACTIVE',
+      ];
 
   useEffect(() => {
     // Haptic feedback on mount
@@ -220,7 +229,9 @@ export function TacticalBootSequence({ onComplete }: TacticalBootSequenceProps) 
           {/* System info */}
           <View style={styles.systemInfo}>
             <Text style={styles.systemText}>TACTICAL OS v2.6.4</Text>
-            <Text style={styles.systemText}>SECURE BOOT ENABLED</Text>
+            <Text style={styles.systemText}>
+              {isSupabaseConfigured ? 'SECURE BOOT ENABLED' : 'LOCAL PROTOTYPE MODE'}
+            </Text>
           </View>
         </View>
       </BlurView>

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { supabase } from '@/lib/supabase';
+import { supabase, isSupabaseConfigured } from '@/lib/supabase';
 import { Database } from '@/lib/database.types';
 import * as Haptics from 'expo-haptics';
 
@@ -11,10 +11,16 @@ export function useMessages(userId: string, otherUserId: string) {
   const [error, setError] = useState<Error | null>(null);
 
   useEffect(() => {
+    const client = supabase;
+    if (!isSupabaseConfigured || !client) {
+      setIsLoading(false);
+      return;
+    }
+
     // Fetch initial messages
     const fetchMessages = async () => {
       try {
-        const { data, error } = await supabase
+        const { data, error } = await client
           .from('messages')
           .select('*')
           .or(
@@ -35,7 +41,7 @@ export function useMessages(userId: string, otherUserId: string) {
     fetchMessages();
 
     // Subscribe to real-time updates
-    const channel = supabase
+    const channel = client
       .channel('messages-changes')
       .on(
         'postgres_changes',
@@ -72,8 +78,10 @@ export function useMessages(userId: string, otherUserId: string) {
   }, [userId, otherUserId]);
 
   const sendMessage = async (content: string) => {
+    const client = supabase;
+    if (!client) throw new Error('Cloud backend not configured');
     try {
-      const { error } = await supabase.from('messages').insert({
+      const { error } = await client.from('messages').insert({
         sender_id: userId,
         receiver_id: otherUserId,
         content,
@@ -88,8 +96,10 @@ export function useMessages(userId: string, otherUserId: string) {
   };
 
   const markAsRead = async (messageId: string) => {
+    const client = supabase;
+    if (!client) return;
     try {
-      const { error } = await supabase
+      const { error } = await client
         .from('messages')
         .update({ read_at: new Date().toISOString() })
         .eq('id', messageId);

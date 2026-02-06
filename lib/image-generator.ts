@@ -70,6 +70,10 @@ export async function uploadToStorage(
 
     // Upload to Supabase Storage
     const { supabase } = await import('@/lib/supabase');
+    if (!supabase) {
+      console.error('Supabase client not available for upload');
+      return null;
+    }
     const fileName = `qr-backgrounds/${userId}/${Date.now()}.png`;
 
     const { data, error } = await supabase.storage
