@@ -12,6 +12,7 @@ import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
 import { useEffect, useRef } from 'react';
+import * as Haptics from 'expo-haptics';
 
 export default function Profile() {
   const insets = useSafeAreaInsets();
@@ -192,6 +193,26 @@ export default function Profile() {
               <Ionicons name="color-palette" size={20} color={Colors.primary} />
             </View>
             <Text style={styles.settingText}>Appearance</Text>
+            <Ionicons name="chevron-forward" size={20} color={Colors.textMuted} />
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.settingItem}
+            onPress={() => {
+              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+              router.push('/beta-feedback');
+            }}
+          >
+            <View style={[styles.settingIcon, { backgroundColor: Colors.primary + '20' }]}>
+              <Ionicons name="bug" size={20} color={Colors.primary} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.settingText}>Beta Feedback</Text>
+              <Text style={styles.settingSubtext}>Report bugs & vote on features</Text>
+            </View>
+            <View style={styles.betaBadge}>
+              <Text style={styles.betaBadgeText}>BETA</Text>
+            </View>
             <Ionicons name="chevron-forward" size={20} color={Colors.textMuted} />
           </TouchableOpacity>
 
@@ -436,6 +457,24 @@ const styles = StyleSheet.create({
   settingText: {
     ...Typography.body,
     color: Colors.text,
-    flex: 1,
+  },
+  settingSubtext: {
+    ...Typography.caption,
+    color: Colors.textSecondary,
+    marginTop: 2,
+  },
+  betaBadge: {
+    backgroundColor: Colors.warning,
+    paddingHorizontal: Spacing.sm,
+    paddingVertical: 2,
+    borderRadius: BorderRadius.sm,
+    marginRight: Spacing.sm,
+  },
+  betaBadgeText: {
+    ...Typography.caption,
+    fontSize: 10,
+    color: Colors.background,
+    fontWeight: '700',
+    letterSpacing: 0.5,
   },
 });

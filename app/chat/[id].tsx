@@ -25,6 +25,8 @@ import { SmartReplyPro } from '@/components/ai/SmartReplyPro';
 import { VoiceMessageBubble } from '@/components/ai/VoiceMessageBubble';
 import { ImageScanner } from '@/components/ai/ImageScanner';
 import { AIThinkingIndicator } from '@/components/ai/AIThinkingIndicator';
+import { ToneAnalysisBadge } from '@/components/tactical/ToneAnalysisBadge';
+import { MediaVault } from '@/components/tactical/MediaVault';
 
 interface ChatMessage {
   id: string;
@@ -82,6 +84,7 @@ export default function ChatScreen() {
   const [isRecording, setIsRecording] = useState(false);
   const [showAttachMenu, setShowAttachMenu] = useState(false);
   const [playingVoiceId, setPlayingVoiceId] = useState<string | null>(null);
+  const [showMediaVault, setShowMediaVault] = useState(false);
   const flatListRef = useRef<FlatList>(null);
 
   const recordingPulse = useRef(new Animated.Value(1)).current;
@@ -264,6 +267,11 @@ export default function ChatScreen() {
             item.sender === 'user' ? styles.userBubble : styles.otherBubble,
           ]}
         >
+          {item.sender === 'other' && item.content.length > 10 && (
+            <View style={styles.toneAnalysis}>
+              <ToneAnalysisBadge message={item.content} />
+            </View>
+          )}
           <Text
             style={[
               styles.messageText,
@@ -317,6 +325,15 @@ export default function ChatScreen() {
           <Text style={styles.pingText}>Ping</Text>
         </TouchableOpacity>
 
+        <TouchableOpacity
+          style={{ marginLeft: Spacing.sm }}
+          onPress={() => {
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+            setShowMediaVault(true);
+          }}
+        >
+          <Ionicons name="folder-open" size={24} color={Colors.text} />
+        </TouchableOpacity>
         <TouchableOpacity style={{ marginLeft: Spacing.sm }}>
           <Ionicons name="call-outline" size={24} color={Colors.text} />
         </TouchableOpacity>
@@ -449,6 +466,33 @@ export default function ChatScreen() {
             </TouchableOpacity>
           </BlurView>
         </TouchableOpacity>
+      </Modal>
+
+      {/* Media Vault Modal */}
+      <Modal
+        visible={showMediaVault}
+        animationType="slide"
+        onRequestClose={() => setShowMediaVault(false)}
+      >
+        <View style={styles.vaultContainer}>
+          <View style={styles.vaultHeader}>
+            <Text style={styles.vaultTitle}>Mission Files</Text>
+            <TouchableOpacity onPress={() => setShowMediaVault(false)}>
+              <Ionicons name="close" size={28} color={Colors.text} />
+            </TouchableOpacity>
+          </View>
+          <MediaVault
+            conversationId={id as string}
+            mediaItems={messages
+              .filter(m => m.type === 'image' && m.mediaUri)
+              .map(m => ({
+                id: m.id,
+                uri: m.mediaUri!,
+                type: 'image' as const,
+                timestamp: m.timestamp,
+              }))}
+          />
+        </View>
       </Modal>
     </KeyboardAvoidingView>
   );
@@ -688,5 +732,29 @@ const styles = StyleSheet.create({
     ...Typography.body,
     color: Colors.text,
     fontWeight: '600',
+  },
+  toneAnalysis: {
+    position: 'absolute',
+    top: -12,
+    left: Spacing.sm,
+  },
+  vaultContainer: {
+    flex: 1,
+    backgroundColor: Colors.background,
+    paddingTop: Spacing.xxl,
+  },
+  vaultHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingHorizontal: Spacing.lg,
+    paddingVertical: Spacing.md,
+    borderBottomWidth: 1,
+    borderBottomColor: Colors.border,
+  },
+  vaultTitle: {
+    ...Typography.h3,
+    color: Colors.text,
+    fontWeight: '700',
   },
 });

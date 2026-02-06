@@ -1,11 +1,14 @@
 import { Stack } from 'expo-router';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import * as SplashScreen from 'expo-splash-screen';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { TacticalBootSequence } from '@/components/tactical/TacticalBootSequence';
 
 SplashScreen.preventAutoHideAsync();
 
 export default function RootLayout() {
+  const [showBootSequence, setShowBootSequence] = useState(true);
+
   useEffect(() => {
     SplashScreen.hideAsync();
   }, []);
@@ -22,6 +25,7 @@ export default function RootLayout() {
         <Stack.Screen name="voice-call/[id]" />
         <Stack.Screen name="video-call/[id]" />
         <Stack.Screen name="email/[id]" />
+        <Stack.Screen name="beta-feedback" />
         <Stack.Screen
           name="incoming-call"
           options={{
@@ -37,6 +41,9 @@ export default function RootLayout() {
           }}
         />
       </Stack>
+      {showBootSequence && (
+        <TacticalBootSequence onComplete={() => setShowBootSequence(false)} />
+      )}
     </SafeAreaProvider>
   );
 }

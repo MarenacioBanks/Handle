@@ -19,6 +19,35 @@ export const Colors = {
   personalBlue: '#06B6D4', // Electric Cyan for Personal mode
   businessGreen: '#34D399', // Security Green for Business mode
   ghostAmber: '#FBBF24', // Warning Amber for Ghost mode
+  // Tactical finishes
+  brushedMetal: '#374151',
+  frostedGlass: 'rgba(51, 65, 85, 0.7)',
+  matteBlack: '#0A0F1C',
+};
+
+// Tactical matte finish styles
+export const TacticalFinishes = {
+  brushedMetal: {
+    backgroundColor: '#374151',
+    borderWidth: 1,
+    borderColor: '#4B5563',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.3,
+    shadowRadius: 4,
+    elevation: 3,
+  },
+  frostedGlass: {
+    backgroundColor: 'rgba(51, 65, 85, 0.7)',
+    borderWidth: 1,
+    borderColor: 'rgba(71, 85, 105, 0.5)',
+    backdropFilter: 'blur(10px)',
+  },
+  matteBlack: {
+    backgroundColor: '#0A0F1C',
+    borderWidth: 1,
+    borderColor: '#1E293B',
+  },
 };
 
 export const Spacing = {
