@@ -2,11 +2,13 @@ import {
   View,
   Text,
   StyleSheet,
-  TextInput,
   TouchableOpacity,
   Animated,
-  Alert,
   ScrollView,
+  Alert,
+  TextInput,
+  KeyboardAvoidingView,
+  Platform,
 } from 'react-native';
 import { Colors, Spacing, Typography, BorderRadius } from '@/constants/theme';
 import { Ionicons } from '@expo/vector-icons';
@@ -14,6 +16,10 @@ import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
 import { useState, useRef, useEffect } from 'react';
+import { HandleInput } from '@/components/HandleInput';
+import { useUser } from '@/hooks/useUser';
+import { handleRegistry } from '@/lib/handle-registry';
+import { supabase } from '@/lib/supabase';
 import { BlurView } from 'expo-blur';
 import * as Haptics from 'expo-haptics';
 
@@ -29,9 +35,27 @@ interface ServiceConnection {
 export default function OnboardingScreen() {
   const insets = useSafeAreaInsets();
   const [step, setStep] = useState<OnboardingStep>('handle');
+  const { user, isLoading: isUserLoading } = useUser();
+
+  // If user is already signed in and has claimed a handle, skip straight to the app.
+  useEffect(() => {
+    if (!isUserLoading && user?.handle && !user.handle.startsWith('user_')) {
+      router.replace('/(tabs)');
+    }
+  }, [user, isUserLoading]);
+
+  // Combined auth + handle claim 
+  const [authMode, setAuthMode] = useState<'signup' | 'login'>('signup');
+  const [fullName, setFullName] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+
   const [handle, setHandle] = useState('');
-  const [isHandleAvailable, setIsHandleAvailable] = useState<boolean | null>(null);
-  const [isSearching, setIsSearching] = useState(false);
+  const [isHandleValid, setIsHandleValid] = useState(false);
+  const [reservedHandle, setReservedHandle] = useState<string | null>(null);
+  const [isReserving, setIsReserving] = useState(false);
+  const [isClaiming, setIsClaiming] = useState(false);
 
   const [services, setServices] = useState<ServiceConnection[]>([
     { type: 'email', icon: 'mail', name: 'Email', connected: false },
@@ -68,118 +92,231 @@ export default function OnboardingScreen() {
       duration: 300,
       useNativeDriver: false,
     }).start();
-  }, [step]);
+  }, [step, progressAnim, pulseAnim]);
 
-  const searchHandle = async (searchQuery: string) => {
-    if (searchQuery.length < 3) {
-      setIsHandleAvailable(null);
+  // Reserve a valid handle during onboarding so another user can't take it mid-flow.
+  useEffect(() => {
+    if (step !== 'handle') return;
+    if (!user?.id) return;
+
+    let cancelled = false;
+    let refreshTimer: ReturnType<typeof setInterval> | null = null;
+
+    const run = async () => {
+      // Release any existing reservation if handle becomes invalid or cleared.
+      if (!handle || !isHandleValid) {
+        if (reservedHandle) {
+          await handleRegistry.releaseHandleReservation(reservedHandle, user.id);
+          if (!cancelled) setReservedHandle(null);
+        }
+        return;
+      }
+
+      // If user typed a new valid handle, release the old one before reserving the new one.
+      if (reservedHandle && reservedHandle !== handle) {
+        await handleRegistry.releaseHandleReservation(reservedHandle, user.id);
+        if (!cancelled) setReservedHandle(null);
+      }
+
+      if (reservedHandle === handle) {
+        return;
+      }
+
+      setIsReserving(true);
+      try {
+        const ok = await handleRegistry.reserveHandle(handle, user.id, 15);
+        if (!cancelled) {
+          setReservedHandle(ok ? handle : null);
+        }
+      } finally {
+        if (!cancelled) setIsReserving(false);
+      }
+    };
+
+    const debounce = setTimeout(() => {
+      run().catch((e) => console.warn('[Onboarding] reserveHandle failed:', e));
+    }, 400);
+
+    // Periodically refresh reservation while on this step.
+    if (handle && isHandleValid) {
+      refreshTimer = setInterval(() => {
+        handleRegistry.reserveHandle(handle, user.id, 15).catch(() => undefined);
+      }, 7 * 60 * 1000);
+    }
+
+    return () => {
+      cancelled = true;
+      clearTimeout(debounce);
+      if (refreshTimer) clearInterval(refreshTimer);
+    };
+    // reservedHandle intentionally included to allow release/re-reserve behavior.
+  }, [step, user?.id, handle, isHandleValid, reservedHandle]);
+
+  // On leaving the handle step or unmount, release reservation best-effort.
+  useEffect(() => {
+    return () => {
+      if (user?.id && reservedHandle) {
+        handleRegistry.releaseHandleReservation(reservedHandle, user.id).catch(() => undefined);
+      }
+    };
+  }, [user?.id, reservedHandle]);
+
+  const ensureUserRow = async (userId: string) => {
+    if (!supabase) return;
+
+    // Check whether a row exists
+    const { data: existing, error: existingError } = await supabase
+      .from('users')
+      .select('id')
+      .eq('id', userId)
+      .maybeSingle();
+
+    if (existingError && existingError.code !== 'PGRST116') {
+      console.warn('[Onboarding] ensureUserRow read failed:', existingError);
       return;
     }
 
-    setIsSearching(true);
-    setIsHandleAvailable(null);
+    if (existing?.id) return;
 
-    try {
-      // Check if Supabase is configured
-      const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL;
+    const compact = userId.replace(/-/g, '').toLowerCase();
+    const placeholderHandle = `user_${compact.slice(0, 10)}`;
 
-      if (!supabaseUrl) {
-        // Fallback to mock search if Supabase not connected
-        setTimeout(() => {
-          const available = !['admin', 'handle', 'user', 'test'].includes(searchQuery.toLowerCase());
-          setIsHandleAvailable(available);
-          setIsSearching(false);
-          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-        }, 800);
-        return;
-      }
+    const { error: upsertError } = await supabase
+      .from('users')
+      .upsert(
+        {
+          id: userId,
+          handle: placeholderHandle,
+          full_name: fullName || email || 'User',
+          email: email || null,
+        } as any,
+        { onConflict: 'id' }
+      );
 
-      // Real Supabase search
-      const { supabase } = await import('@/lib/supabase');
-      if (!supabase) {
-        setIsHandleAvailable(true);
-        setIsSearching(false);
-        return;
-      }
-      const { data, error } = await supabase
-        .from('users')
-        .select('handle')
-        .eq('handle', searchQuery.toLowerCase())
-        .maybeSingle();
-
-      if (error && error.code !== 'PGRST116') {
-        console.error('Error checking handle:', error);
-        throw error;
-      }
-
-      const available = !data;
-      setIsHandleAvailable(available);
-      setIsSearching(false);
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    } catch (error) {
-      console.error('Error searching handle:', error);
-      setIsSearching(false);
-      // Fallback to available for demo purposes
-      setIsHandleAvailable(true);
+    if (upsertError) {
+      console.warn('[Onboarding] ensureUserRow upsert failed:', upsertError);
     }
   };
 
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      if (handle) {
-        searchHandle(handle);
-      }
-    }, 500);
-
-    return () => clearTimeout(timer);
-  }, [handle]);
-
   const claimHandle = async () => {
-    if (!isHandleAvailable || !handle) return;
+    if (!isHandleValid || !handle) return;
+    if (!supabase) {
+      Alert.alert('Backend not configured', 'Supabase is not configured for this app.');
+      return;
+    }
+    if (isClaiming) return;
 
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    setIsClaiming(true);
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => undefined);
 
-    // Animate connection lines
+    // Kick off animation, but don't rely on the callback (can be unreliable on web)
     Animated.timing(connectionAnim, {
       toValue: 1,
       duration: 1000,
       useNativeDriver: true,
-    }).start(async () => {
-      try {
-        // Save handle to Supabase if configured
-        const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL;
-        if (supabaseUrl) {
-          const { supabase } = await import('@/lib/supabase');
-          if (!supabase) throw new Error('Supabase client not available');
+    }).start();
 
-          // Get current user
-          const { data: { user } } = await supabase.auth.getUser();
+    try {
+      // If user isn't authenticated yet, authenticate inline (combined flow)
+      let effectiveUserId = user?.id;
 
-          if (user) {
-            // Create or update user record with handle
-            const { error } = await supabase
-              .from('users')
-              .upsert({
-                id: user.id,
-                handle: handle.toLowerCase(),
-                full_name: user.user_metadata.full_name || handle,
-                verified: false,
-                ghost_mode: false,
-                ping_level: 'connections',
-                biometric_enabled: false,
-              });
+      if (!effectiveUserId) {
+        const trimmedEmail = email.trim();
 
-            if (error) {
-              console.error('Error claiming handle:', error);
-            }
-          }
+        if (!trimmedEmail || !password) {
+          Alert.alert('Sign in required', 'Please enter your email and password to claim a handle.');
+          return;
         }
-      } catch (error) {
-        console.error('Error saving handle:', error);
+
+        if (authMode === 'signup') {
+          if (!fullName.trim()) {
+            Alert.alert('Missing name', 'Please enter your name to create an account.');
+            return;
+          }
+          if (password !== confirmPassword) {
+            Alert.alert('Passwords do not match', 'Please confirm your password.');
+            return;
+          }
+          if (password.length < 8) {
+            Alert.alert('Password too short', 'Password must be at least 8 characters.');
+            return;
+          }
+
+          const { data, error } = await supabase.auth.signUp({
+            email: trimmedEmail,
+            password,
+            options: {
+              data: {
+                full_name: fullName.trim(),
+              },
+            },
+          });
+
+          if (error) {
+            Alert.alert('Sign up failed', error.message);
+            return;
+          }
+
+          // If email confirmations are enabled, there may be no session yet.
+          if (!data.session) {
+            Alert.alert(
+              'Confirm your email',
+              'Please check your email to confirm your account, then sign in to claim your handle.'
+            );
+            setAuthMode('login');
+            return;
+          }
+
+          effectiveUserId = data.session.user.id;
+        } else {
+          const { data, error } = await supabase.auth.signInWithPassword({
+            email: trimmedEmail,
+            password,
+          });
+
+          if (error) {
+            Alert.alert('Sign in failed', error.message);
+            return;
+          }
+
+          effectiveUserId = data.user.id;
+        }
+
+        // Ensure there is a public.users row before updating handle
+        await ensureUserRow(effectiveUserId);
+      }
+
+      // 1) Claim/assign handle via registry (enforces format + availability)
+      const result = await handleRegistry.registerHandle(effectiveUserId!, handle);
+      if (!result.success) {
+        console.error('Error claiming handle:', result.error);
+        Alert.alert('Unable to claim handle', result.error || 'Unknown error');
+        return;
+      }
+
+      // 2) Ensure minimal user profile fields exist
+      const { error: updateError } = await supabase
+        .from('users')
+        .update({
+          full_name: user?.full_name || fullName.trim() || handle,
+          verified: false,
+          ghost_mode: false,
+          ping_level: 'connections',
+          biometric_enabled: false,
+        })
+        .eq('id', effectiveUserId!);
+
+      if (updateError) {
+        console.error('Error updating onboarding profile fields:', updateError);
       }
 
       setStep('services');
-    });
+    } catch (error) {
+      console.error('Error saving handle:', error);
+      Alert.alert('Error', 'Something went wrong while claiming your handle.');
+    } finally {
+      setIsClaiming(false);
+    }
   };
 
   const connectService = (index: number) => {
@@ -200,71 +337,161 @@ export default function OnboardingScreen() {
   };
 
   const renderHandleStep = () => (
-    <View style={styles.stepContent}>
-      <View style={styles.stepHeader}>
-        <Ionicons name="flash" size={48} color={Colors.primary} />
-        <Text style={styles.stepTitle}>Claim Your @Handle</Text>
-        <Text style={styles.stepSubtitle}>
-          Your unique identity across all communication channels
-        </Text>
-      </View>
-
-      <BlurView intensity={20} tint="dark" style={styles.searchCard}>
-        <View style={styles.handleInputContainer}>
-          <Text style={styles.handlePrefix}>@</Text>
-          <TextInput
-            style={styles.handleInput}
-            placeholder="yourhandle"
-            placeholderTextColor={Colors.textMuted}
-            value={handle}
-            onChangeText={setHandle}
-            autoCapitalize="none"
-            autoFocus
-          />
-          {isSearching && (
-            <Animated.View style={{ transform: [{ rotate: '0deg' }] }}>
-              <Ionicons name="sync" size={20} color={Colors.primary} />
-            </Animated.View>
-          )}
-          {isHandleAvailable === true && (
-            <Ionicons name="checkmark-circle" size={24} color={Colors.success} />
-          )}
-          {isHandleAvailable === false && (
-            <Ionicons name="close-circle" size={24} color={Colors.error} />
-          )}
+    <KeyboardAvoidingView
+      style={styles.stepContent}
+      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+    >
+      <ScrollView
+        style={styles.handleScroll}
+        contentContainerStyle={[
+          styles.handleScrollContent,
+          { paddingBottom: insets.bottom + Spacing.xl },
+        ]}
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
+      >
+        <View style={styles.stepHeader}>
+          <Ionicons name="flash" size={48} color={Colors.primary} />
+          <Text style={styles.stepTitle}>Claim Your @Handle</Text>
+          <Text style={styles.stepSubtitle}>
+            Your unique identity across all communication channels
+          </Text>
         </View>
 
-        {isHandleAvailable === true && (
-          <View style={styles.availableContainer}>
-            <Ionicons name="checkmark-circle" size={20} color={Colors.success} />
-            <Text style={styles.availableText}>@{handle} is available!</Text>
-          </View>
-        )}
+        <BlurView intensity={20} tint="dark" style={styles.searchCard}>
+          <HandleInput
+            value={handle}
+            onChangeText={setHandle}
+            onValidationChange={setIsHandleValid}
+            autoFocus
+            reservationState={
+              user?.id
+                ? isReserving
+                  ? 'reserving'
+                  : reservedHandle === handle && isHandleValid
+                    ? 'reserved'
+                    : 'none'
+                : 'none'
+            }
+          />
 
-        {isHandleAvailable === false && (
-          <View style={styles.unavailableContainer}>
-            <Ionicons name="close-circle" size={20} color={Colors.error} />
-            <Text style={styles.unavailableText}>@{handle} is already taken</Text>
-          </View>
-        )}
+          <Text style={styles.handleHint}>
+            Choose wisely. This will be your identity across all services.
+          </Text>
 
-        <Text style={styles.handleHint}>
-          Choose wisely. This will be your identity across all services.
-        </Text>
-      </BlurView>
+          {/* Combined auth form (shown only when not signed in) */}
+          {!user?.id && (
+            <View style={styles.authCard}>
+              <View style={styles.authModeRow}>
+                <TouchableOpacity
+                  style={[styles.authModePill, authMode === 'signup' && styles.authModePillActive]}
+                  onPress={() => setAuthMode('signup')}
+                >
+                  <Text style={[styles.authModeText, authMode === 'signup' && styles.authModeTextActive]}>
+                    Sign up
+                  </Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.authModePill, authMode === 'login' && styles.authModePillActive]}
+                  onPress={() => setAuthMode('login')}
+                >
+                  <Text style={[styles.authModeText, authMode === 'login' && styles.authModeTextActive]}>
+                    Sign in
+                  </Text>
+                </TouchableOpacity>
+              </View>
 
-      <TouchableOpacity
-        style={[
-          styles.primaryButton,
-          (!isHandleAvailable || !handle) && styles.primaryButtonDisabled,
-        ]}
-        onPress={claimHandle}
-        disabled={!isHandleAvailable || !handle}
-      >
-        <Text style={styles.primaryButtonText}>CLAIM HANDLE</Text>
-        <Ionicons name="arrow-forward" size={20} color={Colors.background} />
-      </TouchableOpacity>
-    </View>
+              {authMode === 'signup' && (
+                <View style={styles.inputGroup}>
+                  <Text style={styles.inputLabel}>Full name</Text>
+                  <TextInput
+                    style={styles.textInput}
+                    value={fullName}
+                    onChangeText={setFullName}
+                    placeholder="Jane Doe"
+                    placeholderTextColor={Colors.textMuted}
+                    autoCapitalize="words"
+                  />
+                </View>
+              )}
+
+              <View style={styles.inputGroup}>
+                <Text style={styles.inputLabel}>Email</Text>
+                <TextInput
+                  style={styles.textInput}
+                  value={email}
+                  onChangeText={setEmail}
+                  placeholder="you@example.com"
+                  placeholderTextColor={Colors.textMuted}
+                  autoCapitalize="none"
+                  keyboardType="email-address"
+                />
+              </View>
+
+              <View style={styles.inputGroup}>
+                <Text style={styles.inputLabel}>Password</Text>
+                <TextInput
+                  style={styles.textInput}
+                  value={password}
+                  onChangeText={setPassword}
+                  placeholder="Minimum 8 characters"
+                  placeholderTextColor={Colors.textMuted}
+                  secureTextEntry
+                  autoCapitalize="none"
+                />
+              </View>
+
+              {authMode === 'signup' && (
+                <View style={styles.inputGroup}>
+                  <Text style={styles.inputLabel}>Confirm password</Text>
+                  <TextInput
+                    style={styles.textInput}
+                    value={confirmPassword}
+                    onChangeText={setConfirmPassword}
+                    placeholder="Re-enter password"
+                    placeholderTextColor={Colors.textMuted}
+                    secureTextEntry
+                    autoCapitalize="none"
+                  />
+                </View>
+              )}
+
+              <Text style={styles.authHint}>
+                {authMode === 'signup'
+                  ? 'Create an account, then claim your handle in one step.'
+                  : 'Sign in to claim your handle.'}
+              </Text>
+            </View>
+          )}
+        </BlurView>
+
+        <TouchableOpacity
+          style={[
+            styles.primaryButton,
+            (!isHandleValid ||
+              !handle ||
+              isReserving ||
+              isClaiming ||
+              (!user?.id && (!email.trim() || !password || (authMode === 'signup' && !fullName.trim())))) &&
+              styles.primaryButtonDisabled,
+          ]}
+          onPress={claimHandle}
+          disabled={
+            !isHandleValid ||
+            !handle ||
+            isReserving ||
+            isClaiming ||
+            (!user?.id && (!email.trim() || !password || (authMode === 'signup' && !fullName.trim())))
+          }
+        >
+          <Text style={styles.primaryButtonText}>
+            {isClaiming ? 'CLAIMING…' : user?.id ? 'CLAIM HANDLE' : authMode === 'signup' ? 'CREATE + CLAIM' : 'SIGN IN + CLAIM'}
+          </Text>
+          <Ionicons name="arrow-forward" size={20} color={Colors.background} />
+        </TouchableOpacity>
+      </ScrollView>
+    </KeyboardAvoidingView>
   );
 
   const renderServicesStep = () => (
@@ -474,60 +701,70 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     marginBottom: Spacing.xl,
   },
-  handleInputContainer: {
+  authCard: {
+    marginTop: Spacing.lg,
+    paddingTop: Spacing.lg,
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(255,255,255,0.08)',
+  },
+  authModeRow: {
     flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: Colors.surface,
-    borderRadius: BorderRadius.md,
-    paddingHorizontal: Spacing.md,
-    marginBottom: Spacing.md,
-    borderWidth: 2,
-    borderColor: Colors.primary,
+    gap: Spacing.sm,
+    marginBottom: Spacing.lg,
   },
-  handlePrefix: {
-    ...Typography.h2,
-    color: Colors.primary,
-    marginRight: Spacing.xs,
-  },
-  handleInput: {
+  authModePill: {
     flex: 1,
-    height: 56,
+    height: 40,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.12)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  authModePillActive: {
+    borderColor: Colors.primary,
+    backgroundColor: 'rgba(0,255,136,0.08)',
+  },
+  authModeText: {
+    ...Typography.body,
+    color: Colors.textSecondary,
+    fontWeight: '600',
+  },
+  authModeTextActive: {
+    color: Colors.primary,
+  },
+  inputGroup: {
+    marginBottom: Spacing.md,
+  },
+  inputLabel: {
+    ...Typography.caption,
+    color: Colors.textSecondary,
+    marginBottom: Spacing.xs,
+  },
+  textInput: {
+    height: 44,
+    borderRadius: BorderRadius.md,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.12)',
+    paddingHorizontal: Spacing.md,
     color: Colors.text,
-    fontSize: 20,
-    fontWeight: '600',
+    backgroundColor: 'rgba(0,0,0,0.25)',
   },
-  availableContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    padding: Spacing.md,
-    backgroundColor: 'rgba(16, 185, 129, 0.1)',
-    borderRadius: BorderRadius.sm,
-    marginBottom: Spacing.sm,
-  },
-  availableText: {
-    ...Typography.body,
-    color: Colors.success,
-    marginLeft: Spacing.sm,
-    fontWeight: '600',
-  },
-  unavailableContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    padding: Spacing.md,
-    backgroundColor: 'rgba(239, 68, 68, 0.1)',
-    borderRadius: BorderRadius.sm,
-    marginBottom: Spacing.sm,
-  },
-  unavailableText: {
-    ...Typography.body,
-    color: Colors.error,
-    marginLeft: Spacing.sm,
-    fontWeight: '600',
+  authHint: {
+    ...Typography.caption,
+    color: Colors.textMuted,
+    marginTop: Spacing.xs,
   },
   handleHint: {
     ...Typography.caption,
     color: Colors.textMuted,
     textAlign: 'center',
+  },
+  handleScroll: {
+    flex: 1,
+  },
+  handleScrollContent: {
+    flexGrow: 1,
   },
   servicesScroll: {
     flex: 1,

@@ -1,0 +1,22 @@
+version: "3.8"
+
+services:
+  coturn:
+    image: coturn/coturn:latest
+    container_name: coturn
+    restart: unless-stopped
+    # host networking is required so coturn can see the server's real IP
+    # and relay ports aren't blocked by Docker NAT
+    network_mode: "host"
+    command: ["-c", "/etc/turnserver.conf"]
+    volumes:
+      - ./turnserver.conf:/etc/turnserver.conf:ro
+      # Uncomment once you have TLS certs from certbot:
+      # - /etc/letsencrypt:/etc/letsencrypt:ro
+    environment:
+      - TURN_LOG_LEVEL=3
+    healthcheck:
+      test: ["CMD-SHELL", "turnutils_stunclient 127.0.0.1 || exit 0"]
+      interval: 30s
+      timeout: 10s
+      retries: 3

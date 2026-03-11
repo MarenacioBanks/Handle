@@ -79,7 +79,7 @@ export function MediaVault({ conversationId, mediaItems, onMediaSelect }: MediaV
         }),
       ])
     ).start();
-  }, []);
+  }, [glowAnim, scanLineAnim]);
 
   const generateAICaption = async (item: MediaItem) => {
     if (item.type !== 'image') return;

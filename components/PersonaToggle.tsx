@@ -1,5 +1,5 @@
 import { View, Text, StyleSheet, TouchableOpacity, Animated } from 'react-native';
-import { Colors, Spacing, Typography, BorderRadius } from '@/constants/theme';
+import { Colors, Spacing, Typography } from '@/constants/theme';
 import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useRef } from 'react';
 import * as Haptics from 'expo-haptics';
@@ -40,7 +40,7 @@ export function PersonaToggle({ activePersona, onToggle }: PersonaToggleProps) {
         }),
       ])
     ).start();
-  }, [activePersona]);
+  }, [activePersona, glowAnim, slideAnim]);
 
   const handleToggle = () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);

@@ -13,7 +13,8 @@ import { BlurView } from 'expo-blur';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router, useLocalSearchParams } from 'expo-router';
-import { useState, useRef, useEffect } from 'react';
+import { toDialerRoute } from '@/lib/routes';
+import { useState, useRef, useEffect, useCallback } from 'react';
 import { useTextGeneration } from '@fastshot/ai';
 import * as Haptics from 'expo-haptics';
 
@@ -37,42 +38,7 @@ export default function CallSummaryScreen() {
 
   const { generateText } = useTextGeneration();
 
-  // Generate AI summary on mount
-  useEffect(() => {
-    generateCallSummary();
-
-    // Entry animation
-    Animated.parallel([
-      Animated.timing(fadeAnim, {
-        toValue: 1,
-        duration: 500,
-        useNativeDriver: true,
-      }),
-      Animated.timing(slideAnim, {
-        toValue: 0,
-        duration: 500,
-        useNativeDriver: true,
-      }),
-    ]).start();
-
-    // Pulse animation
-    Animated.loop(
-      Animated.sequence([
-        Animated.timing(pulseAnim, {
-          toValue: 1.1,
-          duration: 1000,
-          useNativeDriver: true,
-        }),
-        Animated.timing(pulseAnim, {
-          toValue: 1,
-          duration: 1000,
-          useNativeDriver: true,
-        }),
-      ])
-    ).start();
-  }, []);
-
-  const generateCallSummary = async () => {
+  const generateCallSummary = useCallback(async () => {
     setIsGenerating(true);
 
     try {
@@ -117,11 +83,47 @@ export default function CallSummaryScreen() {
         'Review updated project roadmap',
         'Schedule follow-up meeting next week',
         'Prepare UX improvement proposals',
+        'Share beta user feedback analysis',
       ]);
     } finally {
       setIsGenerating(false);
     }
-  };
+  }, [callType, callerName, generateText, transcript]);
+
+  // Generate AI summary on mount
+  useEffect(() => {
+    generateCallSummary();
+
+    // Entry animation
+    Animated.parallel([
+      Animated.timing(fadeAnim, {
+        toValue: 1,
+        duration: 500,
+        useNativeDriver: true,
+      }),
+      Animated.timing(slideAnim, {
+        toValue: 0,
+        duration: 500,
+        useNativeDriver: true,
+      }),
+    ]).start();
+
+    // Pulse animation
+    Animated.loop(
+      Animated.sequence([
+        Animated.timing(pulseAnim, {
+          toValue: 1.1,
+          duration: 1000,
+          useNativeDriver: true,
+        }),
+        Animated.timing(pulseAnim, {
+          toValue: 1,
+          duration: 1000,
+          useNativeDriver: true,
+        }),
+      ])
+    ).start();
+  }, [fadeAnim, generateCallSummary, pulseAnim, slideAnim]);
 
   const formatDuration = (seconds: number) => {
     const mins = Math.floor(seconds / 60);
@@ -141,11 +143,7 @@ export default function CallSummaryScreen() {
 
   const handleCallBack = () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-    if (callType === 'video') {
-      router.replace('/video-call/new');
-    } else {
-      router.replace('/voice-call/new');
-    }
+    router.replace(toDialerRoute());
   };
 
   return (
@@ -303,7 +301,7 @@ export default function CallSummaryScreen() {
 
           <TouchableOpacity
             style={styles.quickAction}
-            onPress={() => router.push(`/chat/1`)}
+            onPress={() => router.push(toDialerRoute())}
           >
             <View style={styles.quickActionIcon}>
               <Ionicons name="chatbubble" size={24} color={Colors.primary} />

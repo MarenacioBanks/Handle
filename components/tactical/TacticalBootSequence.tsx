@@ -11,7 +11,7 @@ import { BlurView } from 'expo-blur';
 import * as Haptics from 'expo-haptics';
 import { isSupabaseConfigured } from '@/lib/supabase';
 
-const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
+const { height: SCREEN_HEIGHT } = Dimensions.get('window');
 
 interface TacticalBootSequenceProps {
   onComplete: () => void;
@@ -20,6 +20,7 @@ interface TacticalBootSequenceProps {
 export function TacticalBootSequence({ onComplete }: TacticalBootSequenceProps) {
   const [currentStep, setCurrentStep] = useState(0);
   const [isComplete, setIsComplete] = useState(false);
+  void isComplete;
 
   const fadeAnim = useRef(new Animated.Value(1)).current;
   const scanLineAnim = useRef(new Animated.Value(0)).current;
@@ -108,7 +109,7 @@ export function TacticalBootSequence({ onComplete }: TacticalBootSequenceProps) 
       clearInterval(stepInterval);
       clearTimeout(completeTimer);
     };
-  }, []);
+  }, [bootSteps.length, fadeAnim, glowAnim, onComplete, progressAnim, scanLineAnim]);
 
   const progressWidth = progressAnim.interpolate({
     inputRange: [0, 1],

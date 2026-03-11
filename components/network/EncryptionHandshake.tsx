@@ -1,6 +1,9 @@
 import { View, Text, StyleSheet, Animated, Modal } from 'react-native';
 import { Colors, Spacing, Typography, BorderRadius } from '@/constants/theme';
 import { useEffect, useRef, useState } from 'react';
+
+// NOTE: This component uses locally-defined async helpers inside effects.
+// Keeping logic inline avoids unstable function dependencies.
 import { Ionicons } from '@expo/vector-icons';
 import { BlurView } from 'expo-blur';
 import * as Haptics from 'expo-haptics';
@@ -35,12 +38,127 @@ export function EncryptionHandshake({
   const checkAnim = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
-    if (visible) {
-      startHandshakeSequence();
-    }
-  }, [visible]);
+    if (!visible) return;
 
-  const startHandshakeSequence = async () => {
+    const startHandshakeSequence = async () => {
+      // Fade in animation
+      Animated.parallel([
+        Animated.timing(fadeAnim, {
+          toValue: 1,
+          duration: 300,
+          useNativeDriver: true,
+        }),
+        Animated.spring(scaleAnim, {
+          toValue: 1,
+          tension: 50,
+          friction: 7,
+          useNativeDriver: true,
+        }),
+      ]).start();
+
+      // Glow pulse
+      Animated.loop(
+        Animated.sequence([
+          Animated.timing(glowAnim, {
+            toValue: 1,
+            duration: 800,
+            useNativeDriver: true,
+          }),
+          Animated.timing(glowAnim, {
+            toValue: 0.3,
+            duration: 800,
+            useNativeDriver: true,
+          }),
+        ])
+      ).start();
+
+      const animateProgress = (from: number, to: number, duration: number): Promise<void> => {
+        return new Promise((resolve) => {
+          setProgress(from);
+          Animated.timing(progressAnim, {
+            toValue: to,
+            duration,
+            useNativeDriver: false,
+          }).start(() => {
+            setProgress(to);
+            resolve();
+          });
+        });
+      };
+
+      const resetAnimations = () => {
+        fadeAnim.setValue(0);
+        scaleAnim.setValue(0.8);
+        progressAnim.setValue(0);
+        glowAnim.setValue(0);
+        lockRotateAnim.setValue(0);
+        checkAnim.setValue(0);
+        setProgress(0);
+        setStage('initiating');
+      };
+
+      // Stage 1: Initiating
+      setStage('initiating');
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+      await animateProgress(0, 20, 800);
+
+      // Stage 2: Exchanging keys
+      setStage('exchanging-keys');
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+      await animateProgress(20, 50, 1000);
+
+      // Stage 3: Verifying
+      setStage('verifying');
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+      await animateProgress(50, 80, 800);
+
+      // Lock rotation
+      Animated.timing(lockRotateAnim, {
+        toValue: 1,
+        duration: 400,
+        useNativeDriver: true,
+      }).start();
+
+      // Stage 4: Secured
+      setStage('secured');
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      await animateProgress(80, 100, 600);
+
+      // Show checkmark
+      Animated.spring(checkAnim, {
+        toValue: 1,
+        tension: 50,
+        friction: 5,
+        useNativeDriver: true,
+      }).start();
+
+      // Wait a moment
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+
+      // Stage 5: Complete - fade out
+      setStage('complete');
+      Animated.parallel([
+        Animated.timing(fadeAnim, {
+          toValue: 0,
+          duration: 400,
+          useNativeDriver: true,
+        }),
+        Animated.timing(scaleAnim, {
+          toValue: 0.9,
+          duration: 400,
+          useNativeDriver: true,
+        }),
+      ]).start(() => {
+        onComplete();
+        resetAnimations();
+      });
+    };
+
+    startHandshakeSequence();
+  }, [checkAnim, fadeAnim, glowAnim, lockRotateAnim, onComplete, progressAnim, scaleAnim, visible]);
+
+  // legacy implementation (moved into effect)
+  /*
     // Fade in animation
     Animated.parallel([
       Animated.timing(fadeAnim, {
@@ -129,30 +247,10 @@ export function EncryptionHandshake({
     });
   };
 
-  const animateProgress = (from: number, to: number, duration: number): Promise<void> => {
-    return new Promise((resolve) => {
-      setProgress(from);
-      Animated.timing(progressAnim, {
-        toValue: to,
-        duration,
-        useNativeDriver: false,
-      }).start(() => {
-        setProgress(to);
-        resolve();
-      });
-    });
-  };
+*/
 
-  const resetAnimations = () => {
-    fadeAnim.setValue(0);
-    scaleAnim.setValue(0.8);
-    progressAnim.setValue(0);
-    glowAnim.setValue(0);
-    lockRotateAnim.setValue(0);
-    checkAnim.setValue(0);
-    setProgress(0);
-    setStage('initiating');
-  };
+  // (helpers now live inside the effect)
+
 
   const getStageMessage = (stage: HandshakeStage): string => {
     switch (stage) {

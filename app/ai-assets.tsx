@@ -16,6 +16,7 @@ import { BlurView } from 'expo-blur';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
+import { safeBack } from '@/lib/routes';
 import { useImageGeneration } from '@fastshot/ai';
 import * as Haptics from 'expo-haptics';
 import { AIThinkingIndicator } from '@/components/ai/AIThinkingIndicator';
@@ -151,7 +152,7 @@ export default function AIAssetsScreen() {
       scanLineAnim.stopAnimation();
       scanLineAnim.setValue(0);
     }
-  }, [isLoading]);
+  }, [glowAnim, isLoading, scanLineAnim]);
 
   const handlePresetSelect = (preset: StylePreset) => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
@@ -189,7 +190,7 @@ export default function AIAssetsScreen() {
     if (!selectedImage) return;
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     // In a real app, save the selected image to user profile
-    router.back();
+    safeBack();
   };
 
   const presets = activeTab === 'avatar' ? AVATAR_PRESETS : BACKGROUND_PRESETS;
@@ -223,7 +224,7 @@ export default function AIAssetsScreen() {
 
       {/* Header */}
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
+        <TouchableOpacity onPress={() => safeBack()} style={styles.backButton}>
           <Ionicons name="chevron-back" size={24} color={Colors.text} />
         </TouchableOpacity>
         <View>

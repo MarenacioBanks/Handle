@@ -11,8 +11,10 @@ export const Colors = {
   success: '#10B981',
   securityGreen: '#34D399', // Security Green for trusted connections
   error: '#EF4444',
+  danger: '#EF4444', // Alias for error
   warning: '#F59E0B',
   warningAmber: '#FBBF24', // Warning Amber for filtered items
+  white: '#FFFFFF',
   glassBg: 'rgba(30, 41, 59, 0.8)',
   glassBlur: 'rgba(30, 41, 59, 0.6)',
   // Persona colors
@@ -94,4 +96,13 @@ export const Typography = {
     fontSize: 12,
     fontWeight: '400' as const,
   },
+};
+
+// Default theme export for components that import { theme }
+export const theme = {
+  colors: Colors,
+  spacing: Spacing,
+  borderRadius: BorderRadius,
+  typography: Typography,
+  tacticalFinishes: TacticalFinishes,
 };

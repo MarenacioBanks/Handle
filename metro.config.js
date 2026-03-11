@@ -3,14 +3,18 @@ const path = require('path');
 
 const config = getDefaultConfig(__dirname);
 
-// Disable minification for web builds
-config.transformer = {
-  ...config.transformer,
-  minifierConfig: {
-    compress: false,
-    mangle: false,
-  },
-};
+// Web minification
+// Default: keep Expo/Metro defaults (minified in production).
+// Set EXPO_PUBLIC_DISABLE_WEB_MINIFY=1 for easier debugging of web bundles.
+if (process.env.EXPO_PUBLIC_DISABLE_WEB_MINIFY === '1') {
+  config.transformer = {
+    ...config.transformer,
+    minifierConfig: {
+      compress: false,
+      mangle: false,
+    },
+  };
+}
 
 // Add support for resolving modules
 config.resolver = {
@@ -22,6 +26,10 @@ config.resolver = {
   // Fix for react-native-svg module resolution
   sourceExts: [...(config.resolver.sourceExts || []), 'svg'],
   resolverMainFields: ['react-native', 'browser', 'main'],
+  // Deduplicate event-target-shim to silence react-native-webrtc warning
+  extraNodeModules: {
+    'event-target-shim': path.resolve(__dirname, 'node_modules/event-target-shim'),
+  },
 };
 
 // Configure Metro for proxy deployment

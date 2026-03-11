@@ -16,7 +16,8 @@ export function DynamicDataStreams() {
 
   useEffect(() => {
     // Create dots for each side
-    const sides: Array<'top' | 'right' | 'bottom' | 'left'> = ['top', 'right', 'bottom', 'left'];
+    const sides: ('top' | 'right' | 'bottom' | 'left')[] = ['top', 'right', 'bottom', 'left'];
+    const animations = animationRefs.current;
     const dotsPerSide = 8;
 
     sides.forEach((side, sideIndex) => {
@@ -49,13 +50,13 @@ export function DynamicDataStreams() {
           ])
         );
 
-        animationRefs.current.push(animation);
+        animations.push(animation);
         animation.start();
       }
     });
 
     return () => {
-      animationRefs.current.forEach(anim => anim.stop());
+      animations.forEach((anim) => anim.stop());
     };
   }, []);
 

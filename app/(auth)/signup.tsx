@@ -14,9 +14,11 @@ import { Ionicons } from '@expo/vector-icons';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
+import { safeBack } from '@/lib/routes';
 import { useState } from 'react';
 import { BlurView } from 'expo-blur';
 import * as Haptics from 'expo-haptics';
+import { supabase, isSupabaseConfigured, getMissingConfigKeys } from '@/lib/supabase';
 
 export default function SignUpScreen() {
   const insets = useSafeAreaInsets();
@@ -42,16 +44,37 @@ export default function SignUpScreen() {
       return;
     }
 
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    if (!isSupabaseConfigured || !supabase) {
+      Alert.alert(
+        'Backend not configured',
+        `Missing: ${getMissingConfigKeys().join(', ') || 'EXPO_PUBLIC_SUPABASE_URL / EXPO_PUBLIC_SUPABASE_ANON_KEY'}`
+      );
+      return;
+    }
+
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => undefined);
     setIsLoading(true);
 
     try {
-      // TODO: Implement actual auth once Supabase is connected
-      // For now, redirect to onboarding
-      setTimeout(() => {
-        router.replace('/(auth)/onboarding');
-      }, 1000);
-    } catch (error) {
+      const { error } = await supabase.auth.signUp({
+        email: email.trim(),
+        password,
+        options: {
+          data: {
+            full_name: fullName,
+          },
+        },
+      });
+
+      if (error) {
+        Alert.alert('Error', error.message);
+        return;
+      }
+
+      // If email confirmations are enabled, the user won't have a session yet.
+      // Still allow proceeding to onboarding; the UI should indicate signed-out state if needed.
+      router.replace('/(auth)/onboarding');
+    } catch {
       Alert.alert('Error', 'Failed to create account. Please try again.');
     } finally {
       setIsLoading(false);
@@ -73,7 +96,7 @@ export default function SignUpScreen() {
         {/* Back Button */}
         <TouchableOpacity
           style={styles.backButton}
-          onPress={() => router.back()}
+          onPress={() => safeBack()}
         >
           <Ionicons name="chevron-back" size={24} color={Colors.text} />
         </TouchableOpacity>
@@ -189,7 +212,7 @@ export default function SignUpScreen() {
         {/* Login Link */}
         <View style={styles.loginSection}>
           <Text style={styles.loginText}>Already have a Handle? </Text>
-          <TouchableOpacity onPress={() => router.back()}>
+          <TouchableOpacity onPress={() => safeBack()}>
             <Text style={styles.loginLink}>Sign In</Text>
           </TouchableOpacity>
         </View>

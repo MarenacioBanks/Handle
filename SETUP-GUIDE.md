@@ -265,3 +265,7 @@ After basic setup is complete, consider:
 **Your Handle app is ready to initialize! 🚀**
 
 Questions or issues? Check the code comments or the Supabase/Auth skill documentation.
+
+• eas build --platform android --profile production
+    • eas build --platform ios --profile production
+    • Web: npx expo export -p web (and deploy the output to your host)

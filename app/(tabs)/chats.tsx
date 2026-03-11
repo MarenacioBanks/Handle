@@ -5,66 +5,54 @@ import {
   FlatList,
   TouchableOpacity,
   TextInput,
+  ActivityIndicator,
 } from 'react-native';
 import { Colors, Spacing, Typography, BorderRadius } from '@/constants/theme';
 import { Ionicons } from '@expo/vector-icons';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
+import { toChatRoute, toDialerRoute } from '@/lib/routes';
 import { useState } from 'react';
-import type { ChatThread } from '@/types';
-
-const MOCK_CHATS: ChatThread[] = [
-  {
-    id: '1',
-    handle: '@AlexM',
-    lastMessage: 'What do you think of the new color palette?',
-    timestamp: new Date('2024-01-15T08:33:00'),
-    unread: 2,
-  },
-  {
-    id: '2',
-    handle: '@SarahJ',
-    lastMessage: 'Project sync in 5m? ⚡',
-    timestamp: new Date('2024-01-15T07:20:00'),
-    unread: 0,
-  },
-  {
-    id: '3',
-    handle: '@TechNews',
-    lastMessage: 'Check out the latest AI developments',
-    timestamp: new Date('2024-01-14T16:45:00'),
-    unread: 5,
-  },
-  {
-    id: '4',
-    handle: '@DesignTeam',
-    lastMessage: 'Love the cyan accent! 💙',
-    timestamp: new Date('2024-01-14T14:30:00'),
-    unread: 0,
-  },
-];
+import { useChatThreads } from '@/hooks/useChatThreads';
+import { useUser } from '@/hooks/useUser';
 
 export default function Chats() {
   const insets = useSafeAreaInsets();
   const [searchQuery, setSearchQuery] = useState('');
+  const { user } = useUser();
+  const { threads, isLoading } = useChatThreads(user?.id || '');
 
-  const filteredChats = MOCK_CHATS.filter((chat) =>
-    chat.handle.toLowerCase().includes(searchQuery.toLowerCase())
+  const filteredChats = threads.filter((chat) =>
+    chat.handle.toLowerCase().includes(searchQuery.toLowerCase()) ||
+    chat.fullName.toLowerCase().includes(searchQuery.toLowerCase())
   );
 
-  const renderChatItem = ({ item }: { item: ChatThread }) => (
+  const renderChatItem = ({ item }: { item: ReturnType<typeof useChatThreads>['threads'][0] }) => (
     <TouchableOpacity
       style={styles.chatItem}
-      onPress={() => router.push(`/chat/${item.id}`)}
+      onPress={() =>
+        router.push(
+          toChatRoute({
+            handle: item.handle,
+            userId: item.userId,
+          })
+        )
+      }
     >
       <View style={styles.chatAvatar}>
-        <Ionicons name="person" size={24} color={Colors.primary} />
+        {item.avatarUrl ? (
+          <View style={styles.avatarPlaceholder}>
+            <Text style={styles.avatarText}>{item.handle[0]?.toUpperCase()}</Text>
+          </View>
+        ) : (
+          <Ionicons name="person" size={24} color={Colors.primary} />
+        )}
       </View>
 
       <View style={styles.chatContent}>
         <View style={styles.chatHeader}>
-          <Text style={styles.chatHandle}>{item.handle}</Text>
+          <Text style={styles.chatHandle}>@{item.handle}</Text>
           <Text style={styles.chatTime}>
             {item.timestamp.toLocaleTimeString('en-US', {
               hour: 'numeric',
@@ -92,7 +80,7 @@ export default function Chats() {
       {/* Header */}
       <View style={styles.header}>
         <Text style={styles.title}>Chats</Text>
-        <TouchableOpacity>
+        <TouchableOpacity onPress={() => router.push(toDialerRoute())}>
           <Ionicons name="create-outline" size={24} color={Colors.primary} />
         </TouchableOpacity>
       </View>
@@ -110,13 +98,26 @@ export default function Chats() {
       </View>
 
       {/* Chat List */}
-      <FlatList
-        data={filteredChats}
-        renderItem={renderChatItem}
-        keyExtractor={(item) => item.id}
-        contentContainerStyle={styles.listContent}
-        showsVerticalScrollIndicator={false}
-      />
+      {isLoading ? (
+        <View style={styles.loadingContainer}>
+          <ActivityIndicator size="large" color={Colors.primary} />
+          <Text style={styles.loadingText}>Loading conversations...</Text>
+        </View>
+      ) : filteredChats.length === 0 ? (
+        <View style={styles.emptyContainer}>
+          <Ionicons name="chatbubbles-outline" size={64} color={Colors.textMuted} />
+          <Text style={styles.emptyText}>No conversations yet</Text>
+          <Text style={styles.emptySubtext}>Start a chat to see it here</Text>
+        </View>
+      ) : (
+        <FlatList
+          data={filteredChats}
+          renderItem={renderChatItem}
+          keyExtractor={(item) => item.userId}
+          contentContainerStyle={styles.listContent}
+          showsVerticalScrollIndicator={false}
+        />
+      )}
     </View>
   );
 }
@@ -214,5 +215,45 @@ const styles = StyleSheet.create({
     ...Typography.caption,
     color: Colors.background,
     fontWeight: '700',
+  },
+  loadingContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingVertical: Spacing.xl * 2,
+  },
+  loadingText: {
+    ...Typography.body,
+    color: Colors.textMuted,
+    marginTop: Spacing.md,
+  },
+  emptyContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingVertical: Spacing.xl * 2,
+  },
+  emptyText: {
+    ...Typography.h3,
+    color: Colors.textMuted,
+    marginTop: Spacing.md,
+  },
+  emptySubtext: {
+    ...Typography.body,
+    color: Colors.textMuted,
+    marginTop: Spacing.xs,
+  },
+  avatarPlaceholder: {
+    width: 50,
+    height: 50,
+    borderRadius: 25,
+    backgroundColor: Colors.primary + '20',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  avatarText: {
+    ...Typography.h3,
+    color: Colors.primary,
+    fontWeight: '600',
   },
 });

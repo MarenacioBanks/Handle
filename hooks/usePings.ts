@@ -3,9 +3,14 @@ import { supabase, isSupabaseConfigured } from '@/lib/supabase';
 import { Database } from '@/lib/database.types';
 import * as Haptics from 'expo-haptics';
 
+type PingUserPreview = Pick<
+  Database['public']['Tables']['users']['Row'],
+  'id' | 'handle' | 'full_name' | 'avatar_url'
+>;
+
 type Ping = Database['public']['Tables']['pings']['Row'] & {
-  from_user?: Database['public']['Tables']['users']['Row'];
-  to_user?: Database['public']['Tables']['users']['Row'];
+  from_user?: PingUserPreview;
+  to_user?: PingUserPreview;
 };
 
 export function usePings(userId: string) {
@@ -15,12 +20,12 @@ export function usePings(userId: string) {
 
   useEffect(() => {
     const client = supabase;
-    if (!isSupabaseConfigured || !client) {
+    if (!isSupabaseConfigured || !client || !userId) {
+      setPings([]);
       setIsLoading(false);
       return;
     }
 
-    // Fetch initial pings
     const fetchPings = async () => {
       try {
         const { data, error } = await client
@@ -28,8 +33,8 @@ export function usePings(userId: string) {
           .select(
             `
             *,
-            from_user:from_user_id(id, handle, full_name, avatar_url),
-            to_user:to_user_id(id, handle, full_name, avatar_url)
+            from_user:users!pings_from_user_id_fkey(id, handle, full_name, avatar_url),
+            to_user:users!pings_to_user_id_fkey(id, handle, full_name, avatar_url)
           `
           )
           .or(`from_user_id.eq.${userId},to_user_id.eq.${userId}`)
@@ -37,6 +42,7 @@ export function usePings(userId: string) {
 
         if (error) throw error;
         setPings(data || []);
+        setError(null);
       } catch (err) {
         setError(err as Error);
         console.error('Error fetching pings:', err);
@@ -47,34 +53,36 @@ export function usePings(userId: string) {
 
     fetchPings();
 
-    // Subscribe to real-time updates
     const channel = client
-      .channel('pings-changes')
+      .channel(`pings-changes:${userId}`)
       .on(
         'postgres_changes',
         {
           event: 'INSERT',
           schema: 'public',
           table: 'pings',
-          filter: `or(from_user_id.eq.${userId},to_user_id.eq.${userId})`,
         },
         async (payload) => {
-          // Fetch the full ping with user data
+          const row = payload.new as Database['public']['Tables']['pings']['Row'];
+          if (row.from_user_id !== userId && row.to_user_id !== userId) return;
+
           const { data } = await client
             .from('pings')
             .select(
               `
               *,
-              from_user:from_user_id(id, handle, full_name, avatar_url),
-              to_user:to_user_id(id, handle, full_name, avatar_url)
+              from_user:users!pings_from_user_id_fkey(id, handle, full_name, avatar_url),
+              to_user:users!pings_to_user_id_fkey(id, handle, full_name, avatar_url)
             `
             )
-            .eq('id', payload.new.id)
+            .eq('id', row.id)
             .single();
 
           if (data) {
-            setPings((prev) => [data, ...prev]);
-            // Strong haptic for incoming ping
+            setPings((prev) => {
+              const deduped = prev.filter((ping) => ping.id !== data.id);
+              return [data, ...deduped];
+            });
             Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
           }
         }

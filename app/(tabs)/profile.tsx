@@ -4,36 +4,38 @@ import {
   StyleSheet,
   ScrollView,
   TouchableOpacity,
-  Animated,
+  ActivityIndicator,
 } from 'react-native';
 import { Colors, Spacing, Typography, BorderRadius } from '@/constants/theme';
 import { Ionicons } from '@expo/vector-icons';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
-import { useEffect, useRef } from 'react';
 import * as Haptics from 'expo-haptics';
+import { useUser } from '@/hooks/useUser';
+import { usePings } from '@/hooks/usePings';
+import { supabase } from '@/lib/supabase';
 
 export default function Profile() {
   const insets = useSafeAreaInsets();
-  const pulseAnim = useRef(new Animated.Value(1)).current;
+  const { user, isLoading } = useUser();
+  const { pings } = usePings(user?.id ?? '');
 
-  useEffect(() => {
-    Animated.loop(
-      Animated.sequence([
-        Animated.timing(pulseAnim, {
-          toValue: 1.08,
-          duration: 1500,
-          useNativeDriver: true,
-        }),
-        Animated.timing(pulseAnim, {
-          toValue: 1,
-          duration: 1500,
-          useNativeDriver: true,
-        }),
-      ])
-    ).start();
-  }, []);
+  const pingsSent = pings.filter((p) => p.from_user_id === user?.id).length;
+
+  const handleSignOut = async () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    await supabase?.auth.signOut();
+    router.replace('/(auth)/login');
+  };
+
+  if (isLoading) {
+    return (
+      <View style={[styles.container, styles.centered, { paddingTop: insets.top }]}>
+        <ActivityIndicator size="large" color={Colors.primary} />
+      </View>
+    );
+  }
 
   return (
     <View style={[styles.container, { paddingTop: insets.top }]}>
@@ -50,39 +52,41 @@ export default function Profile() {
 
         {/* Profile Card */}
         <View style={styles.profileCard}>
-          <View style={styles.avatarContainer}>
-            <Animated.View
-              style={[
-                styles.avatarPulse,
-                { transform: [{ scale: pulseAnim }] },
-              ]}
-            />
-            <View style={styles.avatar}>
-              <Ionicons name="person" size={48} color={Colors.primary} />
-            </View>
-            <View style={styles.activeIndicator} />
+          <View style={styles.avatar}>
+            <Ionicons name="person" size={48} color={Colors.primary} />
+            {user?.verified && (
+              <View style={styles.verifiedBadge}>
+                <Ionicons name="checkmark" size={10} color={Colors.background} />
+              </View>
+            )}
           </View>
 
-          <Text style={styles.handle}>@YourHandle</Text>
-          <Text style={styles.name}>Your Name</Text>
-          <Text style={styles.bio}>
-            High-performance communication command center
-          </Text>
+          <Text style={styles.handle}>@{user?.handle ?? '—'}</Text>
+          <Text style={styles.name}>{user?.full_name ?? '—'}</Text>
+          {user?.bio ? (
+            <Text style={styles.bio}>{user.bio}</Text>
+          ) : (
+            <Text style={[styles.bio, { color: Colors.textMuted, fontStyle: 'italic' }]}>
+              No bio yet — tap edit to add one
+            </Text>
+          )}
 
           <View style={styles.statsContainer}>
             <View style={styles.stat}>
-              <Text style={styles.statValue}>1.2k</Text>
+              <Text style={styles.statValue}>—</Text>
               <Text style={styles.statLabel}>Connections</Text>
+              <Text style={styles.statNote}>coming soon</Text>
             </View>
             <View style={styles.statDivider} />
             <View style={styles.stat}>
-              <Text style={styles.statValue}>342</Text>
+              <Text style={styles.statValue}>{pingsSent}</Text>
               <Text style={styles.statLabel}>Pings Sent</Text>
             </View>
             <View style={styles.statDivider} />
             <View style={styles.stat}>
-              <Text style={styles.statValue}>89</Text>
+              <Text style={styles.statValue}>—</Text>
               <Text style={styles.statLabel}>Posts</Text>
+              <Text style={styles.statNote}>coming soon</Text>
             </View>
           </View>
         </View>
@@ -97,9 +101,11 @@ export default function Profile() {
             </View>
             <View style={styles.contactInfo}>
               <Text style={styles.contactLabel}>Email</Text>
-              <Text style={styles.contactValue}>your.email@example.com</Text>
+              <Text style={styles.contactValue}>{user?.email ?? 'Not set'}</Text>
             </View>
-            <Ionicons name="checkmark-circle" size={20} color={Colors.success} />
+            {user?.email && (
+              <Ionicons name="checkmark-circle" size={20} color={Colors.success} />
+            )}
           </View>
 
           <View style={styles.contactItem}>
@@ -108,15 +114,22 @@ export default function Profile() {
             </View>
             <View style={styles.contactInfo}>
               <Text style={styles.contactLabel}>Phone</Text>
-              <Text style={styles.contactValue}>+1 (555) 123-4567</Text>
+              <Text style={[styles.contactValue, !user?.phone && { color: Colors.textMuted }]}>
+                {user?.phone ?? 'Not linked'}
+              </Text>
             </View>
-            <Ionicons name="checkmark-circle" size={20} color={Colors.success} />
+            {user?.phone && (
+              <Ionicons name="checkmark-circle" size={20} color={Colors.success} />
+            )}
           </View>
 
-          <TouchableOpacity style={styles.addContact}>
-            <Ionicons name="add-circle-outline" size={20} color={Colors.primary} />
-            <Text style={styles.addContactText}>Add Contact Method</Text>
-          </TouchableOpacity>
+          {/* Email integration notice */}
+          <View style={styles.noticeBox}>
+            <Ionicons name="information-circle-outline" size={16} color={Colors.textMuted} />
+            <Text style={styles.noticeText}>
+              Email inbox integration is not yet available in this build.
+            </Text>
+          </View>
         </View>
 
         {/* AI Tools */}
@@ -157,12 +170,37 @@ export default function Profile() {
 
           <TouchableOpacity
             style={styles.settingItem}
+            onPress={() => router.push('/connected-accounts')}
+          >
+            <View style={styles.settingIcon}>
+              <Ionicons name="link" size={20} color={Colors.primary} />
+            </View>
+            <Text style={styles.settingText}>Connected Accounts</Text>
+            <Ionicons name="chevron-forward" size={20} color={Colors.textMuted} />
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.settingItem}
             onPress={() => router.push('/identity-hub')}
           >
             <View style={styles.settingIcon}>
               <Ionicons name="card" size={20} color={Colors.primary} />
             </View>
             <Text style={styles.settingText}>Identity Hub</Text>
+            <Ionicons name="chevron-forward" size={20} color={Colors.textMuted} />
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.settingItem}
+            onPress={() => {
+              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+              router.push('/sip-settings');
+            }}
+          >
+            <View style={styles.settingIcon}>
+              <Ionicons name="call-outline" size={20} color={Colors.primary} />
+            </View>
+            <Text style={styles.settingText}>SIP / VOIP Settings</Text>
             <Ionicons name="chevron-forward" size={20} color={Colors.textMuted} />
           </TouchableOpacity>
 
@@ -225,6 +263,14 @@ export default function Profile() {
           </TouchableOpacity>
         </View>
 
+        {/* Sign Out */}
+        <View style={styles.section}>
+          <TouchableOpacity style={styles.signOutButton} onPress={handleSignOut}>
+            <Ionicons name="log-out-outline" size={20} color={Colors.error} />
+            <Text style={styles.signOutText}>Sign Out</Text>
+          </TouchableOpacity>
+        </View>
+
         <View style={{ height: Spacing.xxl }} />
       </ScrollView>
     </View>
@@ -232,54 +278,13 @@ export default function Profile() {
 }
 
 const styles = StyleSheet.create({
-  aiToolCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: Colors.surface,
-    padding: Spacing.md,
-    borderRadius: BorderRadius.md,
-    marginBottom: Spacing.sm,
-    borderWidth: 1,
-    borderColor: Colors.primary + '40',
-  },
-  aiToolIconContainer: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    backgroundColor: Colors.primary + '20',
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginRight: Spacing.md,
-  },
-  aiToolContent: {
-    flex: 1,
-  },
-  aiToolTitle: {
-    ...Typography.body,
-    color: Colors.text,
-    fontWeight: '600',
-    marginBottom: 2,
-  },
-  aiToolDescription: {
-    ...Typography.caption,
-    color: Colors.textSecondary,
-  },
-  aiToolBadge: {
-    backgroundColor: Colors.primary,
-    paddingHorizontal: Spacing.sm,
-    paddingVertical: 2,
-    borderRadius: BorderRadius.sm,
-    marginRight: Spacing.sm,
-  },
-  aiToolBadgeText: {
-    ...Typography.caption,
-    fontSize: 10,
-    color: Colors.background,
-    fontWeight: '700',
-  },
   container: {
     flex: 1,
     backgroundColor: Colors.background,
+  },
+  centered: {
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   header: {
     flexDirection: 'row',
@@ -302,18 +307,6 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: Colors.border,
   },
-  avatarContainer: {
-    position: 'relative',
-    marginBottom: Spacing.md,
-  },
-  avatarPulse: {
-    position: 'absolute',
-    width: 100,
-    height: 100,
-    borderRadius: 50,
-    backgroundColor: Colors.primary,
-    opacity: 0.2,
-  },
   avatar: {
     width: 100,
     height: 100,
@@ -323,16 +316,20 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     borderWidth: 3,
     borderColor: Colors.primary,
+    marginBottom: Spacing.md,
+    position: 'relative',
   },
-  activeIndicator: {
+  verifiedBadge: {
     position: 'absolute',
-    bottom: 5,
-    right: 5,
+    bottom: 4,
+    right: 4,
     width: 20,
     height: 20,
     borderRadius: 10,
-    backgroundColor: Colors.success,
-    borderWidth: 3,
+    backgroundColor: Colors.primary,
+    justifyContent: 'center',
+    alignItems: 'center',
+    borderWidth: 2,
     borderColor: Colors.surface,
   },
   handle: {
@@ -365,11 +362,17 @@ const styles = StyleSheet.create({
   statValue: {
     ...Typography.h3,
     color: Colors.text,
-    marginBottom: Spacing.xs,
+    marginBottom: 2,
   },
   statLabel: {
     ...Typography.caption,
     color: Colors.textMuted,
+  },
+  statNote: {
+    fontSize: 9,
+    color: Colors.textMuted,
+    opacity: 0.7,
+    marginTop: 1,
   },
   statDivider: {
     width: 1,
@@ -418,22 +421,67 @@ const styles = StyleSheet.create({
     ...Typography.body,
     color: Colors.text,
   },
-  addContact: {
+  noticeBox: {
     flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
+    alignItems: 'flex-start',
+    gap: Spacing.xs,
     backgroundColor: Colors.surface,
     padding: Spacing.md,
     borderRadius: BorderRadius.md,
-    marginTop: Spacing.sm,
     borderWidth: 1,
     borderColor: Colors.border,
-    borderStyle: 'dashed',
+    marginTop: Spacing.xs,
   },
-  addContactText: {
+  noticeText: {
+    ...Typography.caption,
+    color: Colors.textMuted,
+    flex: 1,
+    lineHeight: 18,
+  },
+  aiToolCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: Colors.surface,
+    padding: Spacing.md,
+    borderRadius: BorderRadius.md,
+    marginBottom: Spacing.sm,
+    borderWidth: 1,
+    borderColor: Colors.primary + '40',
+  },
+  aiToolIconContainer: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: Colors.primary + '20',
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginRight: Spacing.md,
+  },
+  aiToolContent: {
+    flex: 1,
+  },
+  aiToolTitle: {
     ...Typography.body,
-    color: Colors.primary,
-    marginLeft: Spacing.sm,
+    color: Colors.text,
+    fontWeight: '600',
+    marginBottom: 2,
+  },
+  aiToolDescription: {
+    ...Typography.caption,
+    color: Colors.textSecondary,
+  },
+  aiToolBadge: {
+    backgroundColor: Colors.primary,
+    paddingHorizontal: Spacing.sm,
+    paddingVertical: 2,
+    borderRadius: BorderRadius.sm,
+    marginRight: Spacing.sm,
+  },
+  aiToolBadgeText: {
+    ...Typography.caption,
+    fontSize: 10,
+    color: Colors.background,
+    fontWeight: '700',
   },
   settingItem: {
     flexDirection: 'row',
@@ -457,6 +505,7 @@ const styles = StyleSheet.create({
   settingText: {
     ...Typography.body,
     color: Colors.text,
+    flex: 1,
   },
   settingSubtext: {
     ...Typography.caption,
@@ -476,5 +525,21 @@ const styles = StyleSheet.create({
     color: Colors.background,
     fontWeight: '700',
     letterSpacing: 0.5,
+  },
+  signOutButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: Spacing.sm,
+    backgroundColor: Colors.surface,
+    padding: Spacing.md,
+    borderRadius: BorderRadius.md,
+    borderWidth: 1,
+    borderColor: Colors.error + '40',
+  },
+  signOutText: {
+    ...Typography.body,
+    color: Colors.error,
+    fontWeight: '600',
   },
 });

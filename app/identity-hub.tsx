@@ -12,11 +12,14 @@ import { Ionicons } from '@expo/vector-icons';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
+import { safeBack } from '@/lib/routes';
 import { useState } from 'react';
 import { BlurView } from 'expo-blur';
 import * as Haptics from 'expo-haptics';
 import { IdentityCard } from '@/components/IdentityCard';
 import { VerifiedBadge } from '@/components/VerifiedBadge';
+import { useUser } from '@/hooks/useUser';
+import { useServiceConnections } from '@/hooks/useServiceConnections';
 
 type AestheticStyle = 'glassmorphism' | 'neon-cyber' | 'minimalist-slate' | 'abstract-waves' | 'cosmic-gradient';
 
@@ -70,15 +73,10 @@ export default function IdentityHub() {
   const insets = useSafeAreaInsets();
   const [isGenerating, setIsGenerating] = useState(false);
   const [selectedAesthetic, setSelectedAesthetic] = useState<AestheticStyle | null>(null);
-  const [qrBackgroundUrl, setQrBackgroundUrl] = useState<string | null>(null);
+  const [qrBackgroundUrl] = useState<string | null>(null);
 
-  // Mock user data - replace with real user data from Supabase
-  const userData = {
-    handle: 'YourHandle',
-    fullName: 'Your Name',
-    avatarUrl: null,
-    verified: true,
-  };
+  const { user } = useUser();
+  const { services } = useServiceConnections(user?.id ?? '');
 
   const generateBackground = async (aesthetic: AestheticOption) => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
@@ -127,7 +125,7 @@ export default function IdentityHub() {
         <TouchableOpacity
           onPress={() => {
             Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-            router.back();
+            safeBack();
           }}
           style={styles.backButton}
         >
@@ -147,11 +145,11 @@ export default function IdentityHub() {
         {/* Identity Card */}
         <View style={styles.cardContainer}>
           <IdentityCard
-            handle={userData.handle}
-            fullName={userData.fullName}
-            avatarUrl={userData.avatarUrl}
+            handle={user?.handle ?? '...'}
+            fullName={user?.full_name ?? '...'}
+            avatarUrl={(user as any)?.avatar_url ?? null}
             qrBackgroundUrl={qrBackgroundUrl}
-            verified={userData.verified}
+            verified={user?.verified ?? false}
             onShare={handleShare}
           />
         </View>
@@ -224,7 +222,7 @@ export default function IdentityHub() {
               </View>
               <View style={styles.managementContent}>
                 <Text style={styles.managementLabel}>Current Handle</Text>
-                <Text style={styles.managementValue}>@{userData.handle}</Text>
+                <Text style={styles.managementValue}>@{user?.handle ?? '—'}</Text>
               </View>
               <VerifiedBadge size="small" />
             </View>
@@ -237,7 +235,27 @@ export default function IdentityHub() {
               </View>
               <View style={styles.managementContent}>
                 <Text style={styles.managementLabel}>Claimed</Text>
-                <Text style={styles.managementValue}>Jan 15, 2024</Text>
+                <Text style={styles.managementValue}>
+                  {user?.created_at
+                    ? new Date(user.created_at).toLocaleDateString('en-US', {
+                        month: 'short',
+                        day: 'numeric',
+                        year: 'numeric',
+                      })
+                    : '—'}
+                </Text>
+              </View>
+            </View>
+
+            <View style={styles.managementDivider} />
+
+            <View style={styles.managementRow}>
+              <View style={styles.managementIcon}>
+                <Ionicons name="link" size={24} color={Colors.primary} />
+              </View>
+              <View style={styles.managementContent}>
+                <Text style={styles.managementLabel}>Connected Services</Text>
+                <Text style={styles.managementValue}>{services.length}</Text>
               </View>
             </View>
 

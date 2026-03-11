@@ -6,7 +6,6 @@ import {
   TextInput,
   TouchableOpacity,
   Animated,
-  Dimensions,
 } from 'react-native';
 import { Colors, Spacing, Typography, BorderRadius } from '@/constants/theme';
 import { Ionicons } from '@expo/vector-icons';
@@ -14,11 +13,12 @@ import { BlurView } from 'expo-blur';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
+import { toChatRoute, safeBack } from '@/lib/routes';
 import { useEffect, useRef, useState } from 'react';
 import * as Haptics from 'expo-haptics';
 import { LinearGradient } from 'expo-linear-gradient';
 
-const { width: SCREEN_WIDTH } = Dimensions.get('window');
+// const { width: SCREEN_WIDTH } = Dimensions.get('window');
 
 interface HandleProfile {
   id: string;
@@ -82,7 +82,7 @@ const MOCK_PROFILES: HandleProfile[] = [
 export default function DiscoveryMatrix() {
   const insets = useSafeAreaInsets();
   const [searchQuery, setSearchQuery] = useState('');
-  const [profiles, setProfiles] = useState(MOCK_PROFILES);
+  const [profiles] = useState(MOCK_PROFILES);
   const [selectedProfile, setSelectedProfile] = useState<string | null>(null);
   const [filterAvailability, setFilterAvailability] = useState<'all' | 'available'>('all');
 
@@ -138,7 +138,7 @@ export default function DiscoveryMatrix() {
         }),
       ])
     ).start();
-  }, []);
+  }, [glowAnim, gridPulseAnim, scanLineAnim]);
 
   const getAvailabilityColor = (availability: string) => {
     switch (availability) {
@@ -167,7 +167,7 @@ export default function DiscoveryMatrix() {
   const handleConnect = (handle: string) => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     // Navigate to chat or connection flow
-    router.push(`/chat/${handle}`);
+    router.push(toChatRoute({ handle }));
   };
 
   const filteredProfiles = profiles.filter((profile) => {
@@ -222,7 +222,7 @@ export default function DiscoveryMatrix() {
 
       {/* Header */}
       <BlurView intensity={20} tint="dark" style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
+        <TouchableOpacity onPress={() => safeBack()} style={styles.backButton}>
           <Ionicons name="arrow-back" size={24} color={Colors.text} />
         </TouchableOpacity>
         <View style={styles.titleContainer}>

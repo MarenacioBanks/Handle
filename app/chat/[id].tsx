@@ -9,24 +9,31 @@ import {
   Platform,
   Animated,
   Modal,
-  Image,
 } from 'react-native';
 import { Colors, Spacing, Typography, BorderRadius } from '@/constants/theme';
 import { Ionicons } from '@expo/vector-icons';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router, useLocalSearchParams } from 'expo-router';
+import { safeBack } from '@/lib/routes';
+import { resolveHandleOrNull } from '@/lib/handle-resolver';
 import { useState, useRef, useEffect } from 'react';
-import { useTextGeneration } from '@fastshot/ai';
+// import { useTextGeneration } from '@fastshot/ai';
 import * as Haptics from 'expo-haptics';
 import * as ImagePicker from 'expo-image-picker';
 import { BlurView } from 'expo-blur';
 import { SmartReplyPro } from '@/components/ai/SmartReplyPro';
 import { VoiceMessageBubble } from '@/components/ai/VoiceMessageBubble';
 import { ImageScanner } from '@/components/ai/ImageScanner';
-import { AIThinkingIndicator } from '@/components/ai/AIThinkingIndicator';
+// import { AIThinkingIndicator } from '@/components/ai/AIThinkingIndicator';
 import { ToneAnalysisBadge } from '@/components/tactical/ToneAnalysisBadge';
 import { MediaVault } from '@/components/tactical/MediaVault';
+import { useMessages } from '@/hooks/useMessages';
+import { useUser } from '@/hooks/useUser';
+import { useUserProfile } from '@/hooks/useUserProfile';
+// import { Database } from '@/lib/database.types';
+import { storageService } from '@/lib/storage';
+import { logger } from '@/lib/logger';
 
 interface ChatMessage {
   id: string;
@@ -36,50 +43,52 @@ interface ChatMessage {
   type: 'text' | 'voice' | 'image';
   mediaUri?: string;
   voiceDuration?: number;
+  read_at?: string | null;
 }
-
-const MOCK_MESSAGES: ChatMessage[] = [
-  {
-    id: '1',
-    content: 'Hey! Did you see the new design mockups?',
-    sender: 'other',
-    timestamp: new Date('2024-01-15T08:30:00'),
-    type: 'text',
-  },
-  {
-    id: '2',
-    content: 'Yes! The cyan accent is really nice',
-    sender: 'user',
-    timestamp: new Date('2024-01-15T08:31:00'),
-    type: 'text',
-  },
-  {
-    id: '3',
-    content: "So, you said you had thoughts on how to improve the new color palette?",
-    sender: 'other',
-    timestamp: new Date('2024-01-15T08:32:00'),
-    type: 'text',
-  },
-  {
-    id: '4',
-    content: "Seed: What do you think of the new color palette?",
-    sender: 'other',
-    timestamp: new Date('2024-01-15T08:33:00'),
-    type: 'text',
-  },
-  {
-    id: '5',
-    content: 'What do you think of the new color palette?',
-    sender: 'user',
-    timestamp: new Date('2024-01-15T08:33:30'),
-    type: 'text',
-  },
-];
 
 export default function ChatScreen() {
   const insets = useSafeAreaInsets();
-  const { id } = useLocalSearchParams();
-  const [messages, setMessages] = useState<ChatMessage[]>(MOCK_MESSAGES);
+  const { id: otherUserIdRaw } = useLocalSearchParams<{ id: string }>();
+  const otherUserIdParam = otherUserIdRaw ? decodeURIComponent(otherUserIdRaw) : otherUserIdRaw;
+
+  const [otherUserId, setOtherUserId] = useState<string | null>(null);
+  const [resolveError, setResolveError] = useState<string | null>(null);
+
+  // Allow /chat/@handle
+  useEffect(() => {
+    const run = async () => {
+      setResolveError(null);
+
+      if (!otherUserIdParam) {
+        setOtherUserId(null);
+        return;
+      }
+
+      if (otherUserIdParam.startsWith('@')) {
+        const resolved = await resolveHandleOrNull(otherUserIdParam);
+        if (!resolved) {
+          setOtherUserId(null);
+          setResolveError('Handle not found');
+          return;
+        }
+        setOtherUserId(resolved.user.id);
+        return;
+      }
+
+      setOtherUserId(otherUserIdParam);
+    };
+
+    run().catch((e) => console.warn('[Chat] resolve handle failed:', e));
+  }, [otherUserIdParam]);
+  const { user } = useUser();
+
+  const { profile: otherUserProfile } = useUserProfile(otherUserId || '');
+  
+  // Use real-time messages hook
+  const {
+    messages: dbMessages,
+    sendMessage: sendDbMessage,
+  } = useMessages(user?.id || '', otherUserId || '');
   const [inputText, setInputText] = useState('');
   const [isRecording, setIsRecording] = useState(false);
   const [showAttachMenu, setShowAttachMenu] = useState(false);
@@ -88,6 +97,18 @@ export default function ChatScreen() {
   const flatListRef = useRef<FlatList>(null);
 
   const recordingPulse = useRef(new Animated.Value(1)).current;
+
+  // Transform database messages to UI format
+  const messages: ChatMessage[] = dbMessages.map((msg) => ({
+    id: msg.id,
+    content: msg.content || '',
+    sender: msg.sender_id === user?.id ? 'user' : 'other',
+    timestamp: new Date(msg.created_at || Date.now()),
+    type: msg.media_type === 'image' ? 'image' : msg.media_type === 'voice' ? 'voice' : 'text',
+    mediaUri: msg.media_url || undefined,
+    voiceDuration: msg.media_duration || undefined,
+    read_at: msg.read_at,
+  }));
 
   const conversationHistory = messages.map((m) => ({
     role: m.sender === 'user' ? 'user' as const : 'other' as const,
@@ -115,27 +136,22 @@ export default function ChatScreen() {
       recordingPulse.stopAnimation();
       recordingPulse.setValue(1);
     }
-  }, [isRecording]);
+  }, [isRecording, recordingPulse]);
 
-  const sendMessage = (text?: string) => {
+  const sendMessage = async (text?: string) => {
     const messageText = text || inputText.trim();
-    if (messageText) {
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-
-      const newMessage: ChatMessage = {
-        id: Date.now().toString(),
-        content: messageText,
-        sender: 'user',
-        timestamp: new Date(),
-        type: 'text',
-      };
-
-      setMessages([...messages, newMessage]);
-      setInputText('');
-
-      setTimeout(() => {
-        flatListRef.current?.scrollToEnd({ animated: true });
-      }, 100);
+    if (messageText && user) {
+      try {
+        await sendDbMessage(messageText);
+        setInputText('');
+        
+        setTimeout(() => {
+          flatListRef.current?.scrollToEnd({ animated: true });
+        }, 100);
+      } catch (error) {
+        console.error('Failed to send message:', error);
+        // TODO: Show error toast to user
+      }
     }
   };
 
@@ -149,26 +165,28 @@ export default function ChatScreen() {
     setIsRecording(true);
   };
 
-  const handleStopRecording = () => {
+  const handleStopRecording = async () => {
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     setIsRecording(false);
 
-    // Simulate adding a voice message
-    const voiceMessage: ChatMessage = {
-      id: Date.now().toString(),
-      content: '',
-      sender: 'user',
-      timestamp: new Date(),
-      type: 'voice',
-      mediaUri: 'mock-voice-uri',
-      voiceDuration: Math.floor(Math.random() * 30) + 5,
-    };
-
-    setMessages([...messages, voiceMessage]);
-
-    setTimeout(() => {
-      flatListRef.current?.scrollToEnd({ animated: true });
-    }, 100);
+    // TODO: Implement actual voice recording with expo-av
+    // For now, send a text placeholder
+    // In production: record audio, upload to storage, send with media_url
+    if (user) {
+      try {
+        // Placeholder: In production, this would be:
+        // const recordingUri = await Audio.Recording.stopAndUnloadAsync();
+        // const uploadResult = await storageService.uploadVoice(recordingUri, user.id);
+        // await sendDbMessage('', uploadResult.url, 'voice', uploadResult.size, uploadResult.mimeType, duration);
+        
+        await sendDbMessage('[Voice message - Recording not implemented]');
+        setTimeout(() => {
+          flatListRef.current?.scrollToEnd({ animated: true });
+        }, 100);
+      } catch (error) {
+        console.error('Failed to send voice message:', error);
+      }
+    }
   };
 
   const handleImagePick = async () => {
@@ -178,23 +196,30 @@ export default function ChatScreen() {
       quality: 0.8,
     });
 
-    if (!result.canceled && result.assets[0]) {
+    if (!result.canceled && result.assets[0] && user) {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
 
-      const imageMessage: ChatMessage = {
-        id: Date.now().toString(),
-        content: '',
-        sender: 'user',
-        timestamp: new Date(),
-        type: 'image',
-        mediaUri: result.assets[0].uri,
-      };
+      try {
+        // Upload image to Supabase Storage
+        const uploadResult = await storageService.uploadImage(
+          result.assets[0].uri,
+          user.id
+        );
 
-      setMessages([...messages, imageMessage]);
+        if (uploadResult) {
+          // Send message with media attachment
+          await sendDbMessage('', uploadResult.url, 'image', uploadResult.size, uploadResult.mimeType);
+        } else {
+          // Fallback to text placeholder if upload fails
+          await sendDbMessage('[Image - Upload failed]');
+        }
 
-      setTimeout(() => {
-        flatListRef.current?.scrollToEnd({ animated: true });
-      }, 100);
+        setTimeout(() => {
+          flatListRef.current?.scrollToEnd({ animated: true });
+        }, 100);
+      } catch (error) {
+        console.error('Failed to send image:', error);
+      }
     }
   };
 
@@ -204,23 +229,30 @@ export default function ChatScreen() {
       quality: 0.8,
     });
 
-    if (!result.canceled && result.assets[0]) {
+    if (!result.canceled && result.assets[0] && user) {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
 
-      const imageMessage: ChatMessage = {
-        id: Date.now().toString(),
-        content: '',
-        sender: 'user',
-        timestamp: new Date(),
-        type: 'image',
-        mediaUri: result.assets[0].uri,
-      };
+      try {
+        // Upload camera image to Supabase Storage
+        const uploadResult = await storageService.uploadImage(
+          result.assets[0].uri,
+          user.id
+        );
 
-      setMessages([...messages, imageMessage]);
+        if (uploadResult) {
+          // Send message with media attachment
+          await sendDbMessage('', uploadResult.url, 'image', uploadResult.size, uploadResult.mimeType);
+        } else {
+          // Fallback to text placeholder if upload fails
+          await sendDbMessage('[Image - Upload failed]');
+        }
 
-      setTimeout(() => {
-        flatListRef.current?.scrollToEnd({ animated: true });
-      }, 100);
+        setTimeout(() => {
+          flatListRef.current?.scrollToEnd({ animated: true });
+        }, 100);
+      } catch (error) {
+        console.error('Failed to send camera image:', error);
+      }
     }
   };
 
@@ -248,7 +280,7 @@ export default function ChatScreen() {
           timestamp={item.timestamp}
           onActionSelect={(action) => {
             Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-            console.log('Action selected:', action);
+            logger.debug('[Chat] Action selected:', action);
           }}
         />
       );
@@ -296,6 +328,26 @@ export default function ChatScreen() {
     );
   };
 
+  // If we couldn't resolve, show a minimal error state.
+  if (resolveError) {
+    return (
+      <View style={[styles.container, { paddingTop: insets.top, paddingBottom: insets.bottom }]}>
+        <StatusBar style="light" />
+        <View style={{ padding: Spacing.lg }}>
+          <TouchableOpacity onPress={() => safeBack()} style={{ marginBottom: Spacing.lg }}>
+            <Ionicons name="chevron-back" size={24} color={Colors.text} />
+          </TouchableOpacity>
+          <Text style={{ ...Typography.h2, color: Colors.text, marginBottom: Spacing.sm }}>
+            Unable to open chat
+          </Text>
+          <Text style={{ ...Typography.body, color: Colors.textSecondary }}>
+            {resolveError}
+          </Text>
+        </View>
+      </View>
+    );
+  }
+
   return (
     <KeyboardAvoidingView
       style={[styles.container, { paddingTop: insets.top }]}
@@ -306,17 +358,29 @@ export default function ChatScreen() {
 
       {/* Header */}
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
+        <TouchableOpacity onPress={() => safeBack()} style={styles.backButton}>
           <Ionicons name="chevron-back" size={24} color={Colors.text} />
         </TouchableOpacity>
 
         <View style={styles.headerInfo}>
           <View style={styles.headerAvatar}>
-            <Ionicons name="person" size={20} color={Colors.primary} />
+            {otherUserProfile?.avatar_url ? (
+              <View style={styles.headerAvatarPlaceholder}>
+                <Text style={styles.headerAvatarText}>
+                  {otherUserProfile.handle[0]?.toUpperCase()}
+                </Text>
+              </View>
+            ) : (
+              <Ionicons name="person" size={20} color={Colors.primary} />
+            )}
           </View>
           <View>
-            <Text style={styles.headerTitle}>@AlexM</Text>
-            <Text style={styles.headerStatus}>Active now</Text>
+            <Text style={styles.headerTitle}>
+              @{otherUserProfile?.handle || 'User'}
+            </Text>
+            <Text style={styles.headerStatus}>
+              {otherUserProfile?.full_name || 'Loading...'}
+            </Text>
           </View>
         </View>
 
@@ -482,7 +546,7 @@ export default function ChatScreen() {
             </TouchableOpacity>
           </View>
           <MediaVault
-            conversationId={id as string}
+            conversationId={otherUserId || ''}
             mediaItems={messages
               .filter(m => m.type === 'image' && m.mediaUri)
               .map(m => ({
@@ -756,5 +820,18 @@ const styles = StyleSheet.create({
     ...Typography.h3,
     color: Colors.text,
     fontWeight: '700',
+  },
+  headerAvatarPlaceholder: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: Colors.primary + '20',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  headerAvatarText: {
+    ...Typography.body,
+    color: Colors.primary,
+    fontWeight: '600',
   },
 });

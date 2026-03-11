@@ -1,0 +1,203 @@
+event_message
+
+"HEAD | 404 | 75.167.169.111 | 9ca9d27a8aaa3f0c | https://ryvrueyqhzqblecqgddy.supabase.co/rest/v1/handle_registry?select=* | node"
+
+metadata
+
+[
+  {
+    "load_balancer_experimental_routing": null,
+    "load_balancer_geo_aware_info": [],
+    "load_balancer_redirect_identifier": null,
+    "logflare_worker": [
+      {
+        "worker_id": "N1P25P"
+      }
+    ],
+    "request": [
+      {
+        "cf": [
+          {
+            "asOrganization": "CenturyLink Communications, LLC",
+            "asn": 209,
+            "botManagement": [
+              {
+                "corporateProxy": false,
+                "detectionIds": [
+                  152120193
+                ],
+                "ja3Hash": "30490d79325943f1ebf6750aae4e304c",
+                "ja4": "t13d5213h1_b262b3658495_66863fb0a24c",
+                "ja4Signals": [
+                  {
+                    "browser_ratio_1h": 0.037707414478064,
+                    "cache_ratio_1h": 0.1041352674365,
+                    "h2h3_ratio_1h": 0.0031561893410981,
+                    "heuristic_ratio_1h": 0.020874550566077,
+                    "ips_quantile_1h": 0.99944353103638,
+                    "ips_rank_1h": 269,
+                    "paths_rank_1h": 141,
+                    "reqs_quantile_1h": 0.9997621178627,
+                    "reqs_rank_1h": 115,
+                    "uas_rank_1h": 206
+                  }
+                ],
+                "jsDetection": [
+                  {
+                    "passed": false
+                  }
+                ],
+                "score": 1,
+                "staticResource": false,
+                "verifiedBot": false
+              }
+            ],
+            "city": "San Tan Valley",
+            "clientAcceptEncoding": "gzip, deflate, br",
+            "clientTcpRtt": 31,
+            "clientTrustScore": 1,
+            "colo": "LAX",
+            "continent": "NA",
+            "country": "US",
+            "edgeRequestKeepAliveStatus": 1,
+            "httpProtocol": "HTTP/1.1",
+            "isEUCountry": null,
+            "latitude": "33.19110",
+            "longitude": "-111.52800",
+            "metroCode": "753",
+            "postalCode": "85140",
+            "region": "Arizona",
+            "regionCode": "AZ",
+            "requestPriority": null,
+            "timezone": "America/Phoenix",
+            "tlsCipher": "AEAD-AES256-GCM-SHA384",
+            "tlsClientAuth": [
+              {
+                "certPresented": "0",
+                "certRevoked": "0",
+                "certVerified": "NONE"
+              }
+            ],
+            "tlsClientCiphersSha1": "kXrN3VEKDdzz2cPKTQaKzpxVTxQ=",
+            "tlsClientExtensionsSha1": "F6bXfye79OtPFsjnipufoBERSq4=",
+            "tlsClientExtensionsSha1Le": "PHN9SOFIC3IOu3LzddUG4fgXQhc=",
+            "tlsClientHelloLength": "1886",
+            "tlsClientRandom": "zYEOLBX1TM1aweiGfkacfh3b/SgT8JpL3Mhr162t9do=",
+            "tlsExportedAuthenticator": [
+              {
+                "clientFinished": "7103d88705544690d4fdbbd3c4c13b4785fe7b8aec1b13230292c89d27100cd5427262873d8e16152c657425b2a028d8",
+                "clientHandshake": "c0493cec9541dd4b34192ab5138c432b97417b5b4d8f2ac932064d483ca4182603272261e67c28e79155e792a1265ad5",
+                "serverFinished": "b1f0ff66856ff697b35b47766f1c711a63d3c37769891ead7ed252cad0b6d5c97cc850f343f8bf0ad5777df2ea9f7896",
+                "serverHandshake": "497018c25f6637d32959692fa751d84179d65fd4a22fd880f3ad84d4fe964647af1abbc3304de904646fef2f274b2263"
+              }
+            ],
+            "tlsVersion": "TLSv1.3",
+            "verifiedBotCategory": null
+          }
+        ],
+        "headers": [
+          {
+            "accept": "*/*",
+            "cf_cache_status": null,
+            "cf_connecting_ip": "75.167.169.111",
+            "cf_ipcountry": "US",
+            "cf_ray": "9ca9d27a8aaa3f0c",
+            "content_length": null,
+            "content_location": null,
+            "content_range": null,
+            "content_type": null,
+            "date": null,
+            "host": "ryvrueyqhzqblecqgddy.supabase.co",
+            "prefer": "count=exact",
+            "range": null,
+            "referer": null,
+            "sb_gateway_mode": null,
+            "sb_gateway_version": null,
+            "user_agent": "node",
+            "x_client_info": "supabase-js-node/2.93.3",
+            "x_forwarded_for": null,
+            "x_forwarded_host": null,
+            "x_forwarded_proto": "https",
+            "x_forwarded_user_agent": null,
+            "x_kong_proxy_latency": null,
+            "x_kong_upstream_latency": null,
+            "x_real_ip": "75.167.169.111"
+          }
+        ],
+        "host": "ryvrueyqhzqblecqgddy.supabase.co",
+        "method": "HEAD",
+        "path": "/rest/v1/handle_registry",
+        "port": null,
+        "protocol": "https:",
+        "sb": [
+          {
+            "apikey": [],
+            "auth_user": null,
+            "jwt": [
+              {
+                "apikey": [
+                  {
+                    "invalid": null,
+                    "payload": [
+                      {
+                        "algorithm": "HS256",
+                        "expires_at": 2085931207,
+                        "issuer": "supabase",
+                        "role": "anon",
+                        "signature_prefix": "w5PQEs",
+                        "subject": null
+                      }
+                    ]
+                  }
+                ],
+                "authorization": [
+                  {
+                    "invalid": null,
+                    "payload": [
+                      {
+                        "algorithm": "HS256",
+                        "expires_at": 2085931207,
+                        "issuer": "supabase",
+                        "key_id": null,
+                        "role": "anon",
+                        "session_id": null,
+                        "signature_prefix": "w5PQEs",
+                        "subject": null
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "search": "?select=*",
+        "url": "https://ryvrueyqhzqblecqgddy.supabase.co/rest/v1/handle_registry?select=*"
+      }
+    ],
+    "response": [
+      {
+        "headers": [
+          {
+            "cf_cache_status": "DYNAMIC",
+            "cf_ray": "9ca9d27a90b53f0c-LAX",
+            "content_length": "128",
+            "content_location": null,
+            "content_range": null,
+            "content_type": "application/json; charset=utf-8",
+            "date": "Sun, 08 Feb 2026 08:40:26 GMT",
+            "proxy_status": "PostgREST; error=PGRST205",
+            "sb_gateway_mode": null,
+            "sb_gateway_version": "1",
+            "sb_request_id": "019c3c68-c89a-73fe-826f-c45a71d50cb8",
+            "transfer_encoding": null,
+            "x_kong_proxy_latency": null,
+            "x_kong_upstream_latency": null,
+            "x_sb_error_code": null
+          }
+        ],
+        "origin_time": 120,
+        "status_code": 404
+      }
+    ]
+  }

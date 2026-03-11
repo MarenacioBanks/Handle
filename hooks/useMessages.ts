@@ -12,7 +12,8 @@ export function useMessages(userId: string, otherUserId: string) {
 
   useEffect(() => {
     const client = supabase;
-    if (!isSupabaseConfigured || !client) {
+    if (!isSupabaseConfigured || !client || !userId || !otherUserId) {
+      setMessages([]);
       setIsLoading(false);
       return;
     }
@@ -77,15 +78,39 @@ export function useMessages(userId: string, otherUserId: string) {
     };
   }, [userId, otherUserId]);
 
-  const sendMessage = async (content: string) => {
+  const sendMessage = async (
+    content: string,
+    mediaUrl?: string,
+    mediaType?: 'image' | 'voice' | 'video' | 'file',
+    mediaSize?: number,
+    mediaMimeType?: string,
+    mediaDuration?: number
+  ) => {
     const client = supabase;
     if (!client) throw new Error('Cloud backend not configured');
     try {
-      const { error } = await client.from('messages').insert({
+      const messageData: any = {
         sender_id: userId,
         receiver_id: otherUserId,
-        content,
-      });
+      };
+
+      // Add content if provided
+      if (content) {
+        messageData.content = content;
+      }
+
+      // Add media fields if provided
+      if (mediaUrl) {
+        messageData.media_url = mediaUrl;
+        messageData.media_type = mediaType;
+        messageData.media_size = mediaSize;
+        messageData.media_mime_type = mediaMimeType;
+        if (mediaDuration) {
+          messageData.media_duration = mediaDuration;
+        }
+      }
+
+      const { error } = await client.from('messages').insert(messageData);
 
       if (error) throw error;
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);

@@ -5,7 +5,6 @@ import {
   ScrollView,
   TouchableOpacity,
   Animated,
-  Dimensions,
 } from 'react-native';
 import { Colors, Spacing, Typography, BorderRadius } from '@/constants/theme';
 import { Ionicons } from '@expo/vector-icons';
@@ -13,12 +12,13 @@ import { BlurView } from 'expo-blur';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
+import { safeBack } from '@/lib/routes';
 import { useEffect, useRef, useState } from 'react';
 import * as Haptics from 'expo-haptics';
 import { useTextGeneration } from '@fastshot/ai';
 import { LinearGradient } from 'expo-linear-gradient';
 
-const { width: SCREEN_WIDTH } = Dimensions.get('window');
+// const { width: SCREEN_WIDTH } = Dimensions.get('window');
 
 interface WeeklyReport {
   id: string;
@@ -102,7 +102,7 @@ const OPTIMIZATION_SUGGESTIONS: OptimizationSuggestion[] = [
 
 export default function AIIntelligenceReports() {
   const insets = useSafeAreaInsets();
-  const [report, setReport] = useState(MOCK_REPORT);
+  const [report] = useState(MOCK_REPORT);
   const [isGenerating, setIsGenerating] = useState(false);
   const [selectedSuggestion, setSelectedSuggestion] = useState<string | null>(null);
 
@@ -160,7 +160,7 @@ export default function AIIntelligenceReports() {
         }),
       ])
     ).start();
-  }, []);
+  }, [dataFlowAnim, glowAnim, scanLineAnim]);
 
   const handleGenerateNewInsights = async () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
@@ -248,7 +248,7 @@ export default function AIIntelligenceReports() {
 
       {/* Header */}
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
+        <TouchableOpacity onPress={() => safeBack()} style={styles.backButton}>
           <Ionicons name="arrow-back" size={24} color={Colors.text} />
         </TouchableOpacity>
         <View style={styles.titleContainer}>

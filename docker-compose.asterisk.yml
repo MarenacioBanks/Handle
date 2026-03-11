@@ -1,0 +1,113 @@
+# Docker Compose for Asterisk + Handle SIP/VOIP Testing
+# 
+# Quick Start:
+#   docker-compose -f docker-compose.asterisk.yml up -d
+#   
+# Access:
+#   - Asterisk CLI: docker exec -it asterisk-handle asterisk -rvvv
+#   - WebSocket: ws://localhost:8088/ws
+#   - WebSocket Secure: wss://localhost:8089/ws (requires SSL setup)
+#
+# Default Test Users:
+#   Extension 1000: password123
+#   Extension 1001: password456
+#   Extension 1002: password789
+
+version: '3.8'
+
+services:
+  asterisk:
+    image: asterisk/asterisk:20-current
+    container_name: asterisk-handle
+    restart: unless-stopped
+    
+    ports:
+      # WebSocket (HTTP)
+      - "8088:8088"
+      
+      # WebSocket Secure (HTTPS) - uncomment when SSL configured
+      # - "8089:8089"
+      
+      # SIP (UDP) - for debugging/traditional SIP clients
+      - "5060:5060/udp"
+      
+      # RTP Media Ports
+      - "10000-10100:10000-10100/udp"
+    
+    volumes:
+      # Mount configuration files
+      - ./asterisk-config/http.conf:/etc/asterisk/http.conf:ro
+      - ./asterisk-config/pjsip.conf:/etc/asterisk/pjsip.conf:ro
+      - ./asterisk-config/extensions.conf:/etc/asterisk/extensions.conf:ro
+      - ./asterisk-config/rtp.conf:/etc/asterisk/rtp.conf:ro
+      - ./asterisk-config/logger.conf:/etc/asterisk/logger.conf:ro
+      
+      # Data directories (persistent)
+      - asterisk-recordings:/var/spool/asterisk/monitor
+      - asterisk-voicemail:/var/spool/asterisk/voicemail
+      - asterisk-logs:/var/log/asterisk
+      
+      # SSL certificates (if needed)
+      # - ./asterisk-config/keys:/etc/asterisk/keys:ro
+    
+    environment:
+      - TZ=America/New_York
+    
+    networks:
+      - handle-voip
+    
+    healthcheck:
+      test: ["CMD", "asterisk", "-rx", "core show version"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    
+    # Optional: uncomment for verbose logging
+    # command: ["-cvvvvv"]
+
+volumes:
+  asterisk-recordings:
+    driver: local
+  asterisk-voicemail:
+    driver: local
+  asterisk-logs:
+    driver: local
+
+networks:
+  handle-voip:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.28.0.0/16
+
+# Optional: Add FreePBX for web GUI management
+# Uncomment the service below if you want a web interface
+
+#  freepbx:
+#    image: tiredofit/freepbx:latest
+#    container_name: freepbx-handle
+#    restart: unless-stopped
+#    
+#    ports:
+#      - "80:80"
+#      - "443:443"
+#    
+#    volumes:
+#      - freepbx-data:/data
+#      - freepbx-logs:/var/log
+#      - freepbx-db:/var/lib/mysql
+#    
+#    environment:
+#      - DB_EMBEDDED=TRUE
+#      - RTP_START=10000
+#      - RTP_FINISH=10100
+#      - ENABLE_FAIL2BAN=TRUE
+#    
+#    networks:
+#      - handle-voip
+#
+#volumes (add to volumes section above):
+#  freepbx-data:
+#  freepbx-logs:
+#  freepbx-db:

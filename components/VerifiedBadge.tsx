@@ -33,7 +33,7 @@ export function VerifiedBadge({
         ])
       ).start();
     }
-  }, [animated]);
+  }, [animated, pulseAnim]);
 
   const sizeMap = {
     small: 16,

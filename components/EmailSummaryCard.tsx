@@ -43,7 +43,7 @@ export function EmailSummaryCard({
     };
 
     generateSummary();
-  }, [subject, content]);
+  }, [content, generateText, subject]);
 
   return (
     <TouchableOpacity onPress={onPress} style={styles.container}>

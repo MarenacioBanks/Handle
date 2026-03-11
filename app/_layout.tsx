@@ -3,11 +3,15 @@ import { useEffect, useState } from 'react';
 import * as SplashScreen from 'expo-splash-screen';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { TacticalBootSequence } from '@/components/tactical/TacticalBootSequence';
+import { useDeviceRegistration } from '@/hooks/useDeviceRegistration';
 
 SplashScreen.preventAutoHideAsync();
 
 export default function RootLayout() {
   const [showBootSequence, setShowBootSequence] = useState(true);
+
+  // Register/heartbeat this device when signed in (no-op without Supabase).
+  useDeviceRegistration();
 
   useEffect(() => {
     SplashScreen.hideAsync();

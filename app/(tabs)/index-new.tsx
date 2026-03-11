@@ -6,7 +6,6 @@ import {
   TextInput,
   TouchableOpacity,
   Animated,
-  Alert,
 } from 'react-native';
 import { Colors, Spacing, Typography, BorderRadius } from '@/constants/theme';
 import { Ionicons } from '@expo/vector-icons';
@@ -14,6 +13,7 @@ import { BlurView } from 'expo-blur';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
+import { toDialerRoute } from '@/lib/routes';
 import { useEffect, useRef, useState } from 'react';
 import { usePings } from '@/hooks/usePings';
 import { useFeed } from '@/hooks/useFeed';
@@ -48,7 +48,7 @@ export default function CommandCenter() {
   const userId = 'temp-user-id';
 
   // Use real-time hooks (they will handle errors gracefully)
-  const { pings, isLoading: pingsLoading } = usePings(userId);
+  const { pings } = usePings(userId);
   const { feedItems, isLoading: feedLoading } = useFeed(5);
 
   useEffect(() => {
@@ -67,7 +67,7 @@ export default function CommandCenter() {
         }),
       ])
     ).start();
-  }, []);
+  }, [pulseAnim]);
 
   // Get latest ping
   const latestPing = pings.length > 0 ? pings[0] : null;
@@ -79,9 +79,14 @@ export default function CommandCenter() {
       {/* Header */}
       <View style={styles.header}>
         <Text style={styles.title}>Command Center</Text>
-        <TouchableOpacity>
-          <Ionicons name="notifications-outline" size={24} color={Colors.text} />
-        </TouchableOpacity>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: Spacing.sm }}>
+          <TouchableOpacity onPress={() => router.push(toDialerRoute())}>
+            <Ionicons name="keypad-outline" size={22} color={Colors.text} />
+          </TouchableOpacity>
+          <TouchableOpacity>
+            <Ionicons name="notifications-outline" size={24} color={Colors.text} />
+          </TouchableOpacity>
+        </View>
       </View>
 
       {/* Global Search */}
@@ -158,7 +163,7 @@ export default function CommandCenter() {
             <Text style={styles.cardTitle}>RECENT ACTIVITY</Text>
           </View>
 
-          <TouchableOpacity style={styles.activityItem} onPress={() => router.push('/chat/1')}>
+          <TouchableOpacity style={styles.activityItem} onPress={() => router.push(toDialerRoute())}>
             <View style={styles.activityIcon}>
               <Ionicons name="chatbubble" size={20} color={Colors.primary} />
             </View>
@@ -202,7 +207,7 @@ export default function CommandCenter() {
         <View style={styles.quickActions}>
           <TouchableOpacity
             style={styles.quickActionButton}
-            onPress={() => router.push('/(tabs)/chats')}
+            onPress={() => router.push(toDialerRoute())}
           >
             <Ionicons name="chatbubbles-outline" size={24} color={Colors.primary} />
             <Text style={styles.quickActionText}>New Chat</Text>
@@ -210,7 +215,7 @@ export default function CommandCenter() {
 
           <TouchableOpacity
             style={styles.quickActionButton}
-            onPress={() => router.push('/voice-call/new')}
+            onPress={() => router.push(toDialerRoute())}
           >
             <Ionicons name="call-outline" size={24} color={Colors.primary} />
             <Text style={styles.quickActionText}>Voice Call</Text>
@@ -218,7 +223,7 @@ export default function CommandCenter() {
 
           <TouchableOpacity
             style={styles.quickActionButton}
-            onPress={() => router.push('/video-call/new')}
+            onPress={() => router.push(toDialerRoute())}
           >
             <Ionicons name="videocam-outline" size={24} color={Colors.primary} />
             <Text style={styles.quickActionText}>Video Call</Text>

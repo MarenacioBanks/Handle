@@ -12,83 +12,92 @@ import { Ionicons } from '@expo/vector-icons';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
+import { safeBack } from '@/lib/routes';
 import { useState } from 'react';
 import { BlurView } from 'expo-blur';
 import * as Haptics from 'expo-haptics';
 import { StatusIndicator } from '@/components/StatusIndicator';
+import { useUser } from '@/hooks/useUser';
+import { useServiceConnections } from '@/hooks/useServiceConnections';
+import { Database } from '@/lib/database.types';
 
-interface ServiceStatus {
-  id: string;
-  name: string;
-  type: 'email' | 'social';
-  icon: string;
-  status: 'active' | 'needs_reauth' | 'disconnected';
-  lastSync: string;
-  identifier: string;
+type ServiceConnection = Database['public']['Tables']['service_connections']['Row'];
+
+function getServiceIcon(service: ServiceConnection): string {
+  const name = service.service_name?.toLowerCase() ?? '';
+  if (name === 'gmail') return 'mail';
+  if (name === 'outlook') return 'mail-outline';
+  if (name.includes('imap')) return 'server-outline';
+  if (name.includes('twitter') || name.includes('x')) return 'logo-twitter';
+  if (name.includes('instagram')) return 'logo-instagram';
+  if (name.includes('linkedin')) return 'logo-linkedin';
+  if (name.includes('facebook')) return 'logo-facebook';
+  return 'link';
+}
+
+function getDisplayType(service: ServiceConnection): string {
+  if (service.service_type === 'email') return 'Email';
+  if (service.service_type === 'social') return 'Social';
+  return service.service_type ?? 'Service';
+}
+
+function formatLastSync(dateStr: string | null): string {
+  if (!dateStr) return 'Never';
+  const diff = Date.now() - new Date(dateStr).getTime();
+  const mins = Math.floor(diff / 60000);
+  if (mins < 1) return 'Just now';
+  if (mins < 60) return `${mins} minute${mins !== 1 ? 's' : ''} ago`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours} hour${hours !== 1 ? 's' : ''} ago`;
+  const days = Math.floor(hours / 24);
+  return `${days} day${days !== 1 ? 's' : ''} ago`;
 }
 
 export default function ServiceStatusCenter() {
   const insets = useSafeAreaInsets();
   const [isRefreshing, setIsRefreshing] = useState(false);
 
-  // Mock service data - replace with real data from Supabase
-  const [services, setServices] = useState<ServiceStatus[]>([
-    {
-      id: '1',
-      name: 'Gmail',
-      type: 'email',
-      icon: 'mail',
-      status: 'active',
-      lastSync: '2 minutes ago',
-      identifier: 'user@gmail.com',
-    },
-    {
-      id: '2',
-      name: 'Twitter',
-      type: 'social',
-      icon: 'logo-twitter',
-      status: 'active',
-      lastSync: '5 minutes ago',
-      identifier: '@username',
-    },
-    {
-      id: '3',
-      name: 'LinkedIn',
-      type: 'social',
-      icon: 'logo-linkedin',
-      status: 'needs_reauth',
-      lastSync: '2 days ago',
-      identifier: 'user@linkedin',
-    },
-    {
-      id: '4',
-      name: 'Outlook',
-      type: 'email',
-      icon: 'mail-outline',
-      status: 'disconnected',
-      lastSync: 'Never',
-      identifier: 'Not connected',
-    },
-  ]);
+  const { user } = useUser();
+  const { services, disconnectService, updateServiceStatus } = useServiceConnections(
+    user?.id ?? ''
+  );
+
+  const getActiveCount = () => services.filter((s) => s.status === 'active').length;
+  const getNeedsReauthCount = () => services.filter((s) => s.status === 'needs_reauth').length;
 
   const handleRefresh = async () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     setIsRefreshing(true);
-
-    // Simulate refresh - replace with real Supabase query
+    // Realtime channel keeps services in sync automatically; just show brief spinner
     setTimeout(() => {
       setIsRefreshing(false);
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    }, 1500);
+    }, 500);
   };
 
-  const handleServiceAction = (service: ServiceStatus) => {
+  const handleConnect = (_service: ServiceConnection) => {
+    router.push('/connected-accounts');
+  };
+
+  const handleDisconnect = (service: ServiceConnection) => {
+    disconnectService(service.id).catch(() => {
+      Alert.alert('Error', `Could not disconnect ${service.service_name}.`);
+    });
+  };
+
+  const handleReconnect = (service: ServiceConnection) => {
+    updateServiceStatus(service.id, 'active').catch(() => {
+      Alert.alert('Error', `Could not reconnect ${service.service_name}.`);
+    });
+  };
+
+  const handleServiceAction = (service: ServiceConnection) => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
 
     if (service.status === 'needs_reauth') {
       Alert.alert(
         'Re-authenticate',
-        `Reconnect your ${service.name} account to restore full functionality.`,
+        `Reconnect your ${service.service_name} account to restore full functionality.`,
         [
           { text: 'Cancel', style: 'cancel' },
           { text: 'Reconnect', onPress: () => handleReconnect(service) },
@@ -97,7 +106,7 @@ export default function ServiceStatusCenter() {
     } else if (service.status === 'disconnected') {
       Alert.alert(
         'Connect Service',
-        `Connect your ${service.name} account to enable integration.`,
+        `Connect your ${service.service_name} account to enable integration.`,
         [
           { text: 'Cancel', style: 'cancel' },
           { text: 'Connect', onPress: () => handleConnect(service) },
@@ -106,7 +115,7 @@ export default function ServiceStatusCenter() {
     } else {
       Alert.alert(
         'Service Active',
-        `${service.name} is connected and syncing normally.`,
+        `${service.service_name} is connected and syncing normally.`,
         [
           { text: 'Disconnect', style: 'destructive', onPress: () => handleDisconnect(service) },
           { text: 'OK' },
@@ -114,24 +123,6 @@ export default function ServiceStatusCenter() {
       );
     }
   };
-
-  const handleReconnect = (service: ServiceStatus) => {
-    // TODO: Implement OAuth reconnection flow
-    Alert.alert('Reconnecting', `Reconnecting to ${service.name}...`);
-  };
-
-  const handleConnect = (service: ServiceStatus) => {
-    // TODO: Implement OAuth connection flow
-    Alert.alert('Connecting', `Connecting to ${service.name}...`);
-  };
-
-  const handleDisconnect = (service: ServiceStatus) => {
-    // TODO: Implement service disconnection
-    Alert.alert('Disconnecting', `Disconnecting ${service.name}...`);
-  };
-
-  const getActiveCount = () => services.filter(s => s.status === 'active').length;
-  const getNeedsReauthCount = () => services.filter(s => s.status === 'needs_reauth').length;
 
   return (
     <View style={[styles.container, { paddingTop: insets.top }]}>
@@ -142,17 +133,14 @@ export default function ServiceStatusCenter() {
         <TouchableOpacity
           onPress={() => {
             Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-            router.back();
+            safeBack();
           }}
           style={styles.backButton}
         >
           <Ionicons name="arrow-back" size={24} color={Colors.text} />
         </TouchableOpacity>
         <Text style={styles.title}>Service Status</Text>
-        <TouchableOpacity
-          onPress={handleRefresh}
-          style={styles.refreshButton}
-        >
+        <TouchableOpacity onPress={handleRefresh} style={styles.refreshButton}>
           <Ionicons name="refresh" size={24} color={Colors.primary} />
         </TouchableOpacity>
       </View>
@@ -204,68 +192,77 @@ export default function ServiceStatusCenter() {
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>CONNECTED SERVICES</Text>
 
-          {services.map((service) => (
-            <TouchableOpacity
-              key={service.id}
-              style={styles.serviceCard}
-              onPress={() => handleServiceAction(service)}
-            >
-              <BlurView intensity={20} tint="dark" style={styles.serviceCardInner}>
-                {/* Service Icon */}
-                <View style={[
-                  styles.serviceIcon,
-                  service.status === 'active' && styles.serviceIconActive,
-                  service.status === 'needs_reauth' && styles.serviceIconWarning,
-                ]}>
-                  <Ionicons
-                    name={service.icon as any}
-                    size={24}
-                    color={
-                      service.status === 'active'
-                        ? Colors.primary
-                        : service.status === 'needs_reauth'
-                        ? Colors.warning
-                        : Colors.textMuted
-                    }
-                  />
-                </View>
-
-                {/* Service Info */}
-                <View style={styles.serviceInfo}>
-                  <View style={styles.serviceHeader}>
-                    <Text style={styles.serviceName}>{service.name}</Text>
-                    <Text style={styles.serviceType}>
-                      {service.type === 'email' ? 'Email' : 'Social'}
-                    </Text>
+          {services.length === 0 ? (
+            <View style={styles.emptyState}>
+              <Ionicons name="link-outline" size={40} color={Colors.textMuted} />
+              <Text style={styles.emptyText}>No services connected yet.</Text>
+            </View>
+          ) : (
+            services.map((service) => (
+              <TouchableOpacity
+                key={service.id}
+                style={styles.serviceCard}
+                onPress={() => handleServiceAction(service)}
+              >
+                <BlurView intensity={20} tint="dark" style={styles.serviceCardInner}>
+                  {/* Service Icon */}
+                  <View
+                    style={[
+                      styles.serviceIcon,
+                      service.status === 'active' && styles.serviceIconActive,
+                      service.status === 'needs_reauth' && styles.serviceIconWarning,
+                    ]}
+                  >
+                    <Ionicons
+                      name={getServiceIcon(service) as any}
+                      size={24}
+                      color={
+                        service.status === 'active'
+                          ? Colors.primary
+                          : service.status === 'needs_reauth'
+                          ? Colors.warning
+                          : Colors.textMuted
+                      }
+                    />
                   </View>
-                  <Text style={styles.serviceIdentifier}>{service.identifier}</Text>
-                  <View style={styles.serviceSyncInfo}>
-                    <Ionicons name="time-outline" size={12} color={Colors.textMuted} />
-                    <Text style={styles.serviceSyncText}>Last sync: {service.lastSync}</Text>
+
+                  {/* Service Info */}
+                  <View style={styles.serviceInfo}>
+                    <View style={styles.serviceHeader}>
+                      <Text style={styles.serviceName}>{service.service_name}</Text>
+                      <Text style={styles.serviceType}>{getDisplayType(service)}</Text>
+                    </View>
+                    <Text style={styles.serviceIdentifier}>{service.service_identifier}</Text>
+                    <View style={styles.serviceSyncInfo}>
+                      <Ionicons name="time-outline" size={12} color={Colors.textMuted} />
+                      <Text style={styles.serviceSyncText}>
+                        Last sync: {formatLastSync(service.last_sync)}
+                      </Text>
+                    </View>
                   </View>
-                </View>
 
-                {/* Status Indicator */}
-                <View style={styles.serviceStatus}>
-                  <StatusIndicator status={service.status} showLabel={false} size="medium" />
-                </View>
+                  {/* Status Indicator */}
+                  <View style={styles.serviceStatus}>
+                    <StatusIndicator
+                      status={(service.status as 'active' | 'needs_reauth' | 'disconnected') ?? 'disconnected'}
+                      showLabel={false}
+                      size="medium"
+                    />
+                  </View>
 
-                {/* Action Arrow */}
-                <Ionicons
-                  name="chevron-forward"
-                  size={20}
-                  color={Colors.textMuted}
-                />
-              </BlurView>
-            </TouchableOpacity>
-          ))}
+                  {/* Action Arrow */}
+                  <Ionicons name="chevron-forward" size={20} color={Colors.textMuted} />
+                </BlurView>
+              </TouchableOpacity>
+            ))
+          )}
 
           {/* Add Service Button */}
           <TouchableOpacity
             style={styles.addServiceButton}
             onPress={() => {
               Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-              Alert.alert('Add Service', 'Service addition coming soon!');
+              router.push('/connected-accounts');
             }}
           >
             <Ionicons name="add-circle" size={24} color={Colors.primary} />
@@ -385,6 +382,15 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     letterSpacing: 1.5,
     marginBottom: Spacing.md,
+  },
+  emptyState: {
+    alignItems: 'center',
+    paddingVertical: Spacing.xl,
+    gap: Spacing.sm,
+  },
+  emptyText: {
+    ...Typography.bodySmall,
+    color: Colors.textMuted,
   },
   serviceCard: {
     marginBottom: Spacing.md,

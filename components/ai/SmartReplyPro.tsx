@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useRef } from 'react';
+import React, { useCallback, useEffect, useState, useRef } from 'react';
 import {
   View,
   Text,
@@ -15,7 +15,7 @@ import * as Haptics from 'expo-haptics';
 import { AIThinkingIndicator } from './AIThinkingIndicator';
 
 interface SmartReplyProProps {
-  conversationHistory: Array<{ role: 'user' | 'other'; content: string }>;
+  conversationHistory: { role: 'user' | 'other'; content: string }[];
   onSelectReply: (reply: string) => void;
   contactName?: string;
 }
@@ -41,16 +41,74 @@ export function SmartReplyPro({
     new Animated.Value(50),
   ]).current;
 
-  const { generateText, isLoading, error } = useTextGeneration();
-
-  useEffect(() => {
-    if (conversationHistory.length > 0) {
-      const lastMessage = conversationHistory[conversationHistory.length - 1];
-      if (lastMessage.role === 'other') {
-        generateSmartReplies();
+    const { generateText, isLoading, error } = useTextGeneration();
+  
+    const generateSmartReplies = useCallback(async () => {
+      try {
+        // Build conversation context
+        const context = conversationHistory
+          .slice(-6)
+          .map((msg) => `${msg.role === 'user' ? 'You' : contactName}: ${msg.content}`)
+          .join('\n');
+  
+        const lastMessage = conversationHistory[conversationHistory.length - 1]?.content || '';
+  
+        const prompt = `Based on this conversation:
+  ${context}
+  
+  Generate exactly 3 reply suggestions for the user responding to "${lastMessage}".
+  Each reply should have a different tone:
+  1. Professional/formal
+  2. Friendly/casual
+  3. Brief/direct
+  
+  Return ONLY 3 replies, one per line, no numbering, no quotes, no explanations. Keep each under 50 characters.`;
+  
+        const result = await generateText(prompt);
+  
+        if (result) {
+          const lines = result
+            .split('\n')
+            .map((line) => line.trim())
+            .filter((line) => line.length > 0 && line.length < 100)
+            .slice(0, 3);
+  
+          const tones: ('professional' | 'friendly' | 'brief')[] = [
+            'professional',
+            'friendly',
+            'brief',
+          ];
+          const icons: (keyof typeof Ionicons.glyphMap)[] = [
+            'briefcase-outline',
+            'happy-outline',
+            'flash-outline',
+          ];
+  
+          const smartReplies: SmartReply[] = lines.map((text, index) => ({
+            id: `reply-${index}`,
+            text: text.replace(/^["']|["']$/g, '').replace(/^\d+[\.\)]\s*/, ''),
+            tone: tones[index] || 'friendly',
+            icon: icons[index] || 'chatbubble-outline',
+          }));
+  
+          setReplies(smartReplies);
+          // Reset animations for new replies
+          slideAnims.forEach((anim) => anim.setValue(50));
+          fadeAnim.setValue(0);
+        }
+      } catch (err) {
+        console.error('Error generating smart replies:', err);
       }
-    }
-  }, [conversationHistory]);
+    }, [conversationHistory, contactName, generateText]);
+  
+    useEffect(() => {
+      if (conversationHistory.length > 0) {
+        const lastMessage = conversationHistory[conversationHistory.length - 1];
+        if (lastMessage.role === 'other') {
+          void generateSmartReplies();
+        }
+      }
+    }, [conversationHistory, generateSmartReplies]);
 
   useEffect(() => {
     if (replies.length > 0) {
@@ -78,67 +136,9 @@ export function SmartReplyPro({
         }),
       ]).start();
     }
-  }, [replies]);
+}, [fadeAnim, replies, slideAnims]);
 
-  const generateSmartReplies = async () => {
-    try {
-      // Build conversation context
-      const context = conversationHistory
-        .slice(-6)
-        .map((msg) => `${msg.role === 'user' ? 'You' : contactName}: ${msg.content}`)
-        .join('\n');
-
-      const lastMessage = conversationHistory[conversationHistory.length - 1]?.content || '';
-
-      const prompt = `Based on this conversation:
-${context}
-
-Generate exactly 3 reply suggestions for the user responding to "${lastMessage}".
-Each reply should have a different tone:
-1. Professional/formal
-2. Friendly/casual
-3. Brief/direct
-
-Return ONLY 3 replies, one per line, no numbering, no quotes, no explanations. Keep each under 50 characters.`;
-
-      const result = await generateText(prompt);
-
-      if (result) {
-        const lines = result
-          .split('\n')
-          .map((line) => line.trim())
-          .filter((line) => line.length > 0 && line.length < 100)
-          .slice(0, 3);
-
-        const tones: Array<'professional' | 'friendly' | 'brief'> = [
-          'professional',
-          'friendly',
-          'brief',
-        ];
-        const icons: Array<keyof typeof Ionicons.glyphMap> = [
-          'briefcase-outline',
-          'happy-outline',
-          'flash-outline',
-        ];
-
-        const smartReplies: SmartReply[] = lines.map((text, index) => ({
-          id: `reply-${index}`,
-          text: text.replace(/^["']|["']$/g, '').replace(/^\d+[\.\)]\s*/, ''),
-          tone: tones[index] || 'friendly',
-          icon: icons[index] || 'chatbubble-outline',
-        }));
-
-        setReplies(smartReplies);
-        // Reset animations for new replies
-        slideAnims.forEach((anim) => anim.setValue(50));
-        fadeAnim.setValue(0);
-      }
-    } catch (err) {
-      console.error('Error generating smart replies:', err);
-    }
-  };
-
-  const handleSelectReply = (reply: SmartReply) => {
+const handleSelectReply = (reply: SmartReply) => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     onSelectReply(reply.text);
   };

@@ -16,9 +16,11 @@ import { BlurView } from 'expo-blur';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router, useLocalSearchParams } from 'expo-router';
-import { useState, useRef, useEffect } from 'react';
+import { toVoiceCallRoute, toVideoCallRoute, safeBack } from '@/lib/routes';
+import { useState, useRef, useEffect, useCallback } from 'react';
 import { useTextGeneration } from '@fastshot/ai';
 import * as Haptics from 'expo-haptics';
+import { sendEmail } from '@/lib/email';
 
 interface EmailMessage {
   id: string;
@@ -67,20 +69,18 @@ const MOCK_EMAIL_THREAD: EmailMessage[] = [
 
 export default function EmailChatScreen() {
   const insets = useSafeAreaInsets();
-  const { id } = useLocalSearchParams();
+  const { id: idRaw } = useLocalSearchParams();
+  const id = Array.isArray(idRaw) ? idRaw[0] : idRaw;
   const [messages, setMessages] = useState<EmailMessage[]>(MOCK_EMAIL_THREAD);
   const [replyText, setReplyText] = useState('');
   const [showSummary, setShowSummary] = useState(true);
   const [summary, setSummary] = useState<string | null>(null);
+  const [isSending, setIsSending] = useState(false);
+  const [sendError, setSendError] = useState<string | null>(null);
   const scrollViewRef = useRef<ScrollView>(null);
   const pulseAnim = useRef(new Animated.Value(1)).current;
 
   const { generateText, isLoading: isGeneratingSummary } = useTextGeneration();
-
-  // Generate TL;DR summary on mount
-  useEffect(() => {
-    generateSummary();
-  }, []);
 
   // Pulse animation for AI indicator
   useEffect(() => {
@@ -98,12 +98,10 @@ export default function EmailChatScreen() {
         }),
       ])
     ).start();
-  }, []);
+  }, [pulseAnim]);
 
-  const generateSummary = async () => {
-    const threadContent = messages
-      .map((m) => `${m.sender}: ${m.content}`)
-      .join('\n\n');
+  const generateSummary = useCallback(async () => {
+    const threadContent = messages.map((m) => `${m.sender}: ${m.content}`).join('\n\n');
 
     try {
       const result = await generateText(
@@ -114,29 +112,57 @@ export default function EmailChatScreen() {
       }
     } catch (error) {
       console.error('Error generating summary:', error);
-      setSummary('Q3 strategy discussion with focus on revenue forecasting, product launch timeline, and resource allocation. Meeting scheduled for tomorrow at 2pm. Possible 2-week launch acceleration.');
+      setSummary(
+        'Q3 strategy discussion with focus on revenue forecasting, product launch timeline, and resource allocation. Meeting scheduled for tomorrow at 2pm. Possible 2-week launch acceleration.'
+      );
     }
-  };
+  }, [generateText, messages]);
 
-  const sendReply = () => {
-    if (replyText.trim()) {
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+  // Generate TL;DR summary on mount
+  useEffect(() => {
+    generateSummary();
+  }, [generateSummary]);
 
-      const newMessage: EmailMessage = {
-        id: Date.now().toString(),
-        sender: 'You',
-        senderEmail: 'me@company.com',
-        content: replyText.trim(),
-        timestamp: new Date(),
-        isMe: true,
-      };
+  const sendReply = async () => {
+    const text = replyText.trim();
+    if (!text || isSending) return;
 
-      setMessages([...messages, newMessage]);
-      setReplyText('');
+    setIsSending(true);
+    setSendError(null);
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+
+    // Mock-thread routing: send to the most recent non-me sender in the thread
+    const lastExternal = [...messages].reverse().find((m) => !m.isMe);
+    const to = lastExternal?.senderEmail ?? 'test@example.com';
+
+    // Optimistic UI
+    const newMessage: EmailMessage = {
+      id: Date.now().toString(),
+      sender: 'You',
+      senderEmail: 'me@company.com',
+      content: text,
+      timestamp: new Date(),
+      isMe: true,
+    };
+
+    setMessages((prev) => [...prev, newMessage]);
+    setReplyText('');
+
+    try {
+      await sendEmail({
+        to,
+        subject: 'Re: Q3 Strategy Call Notes',
+        text,
+      });
 
       setTimeout(() => {
         scrollViewRef.current?.scrollToEnd({ animated: true });
       }, 100);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : 'Failed to send email';
+      setSendError(msg);
+    } finally {
+      setIsSending(false);
     }
   };
 
@@ -162,7 +188,7 @@ export default function EmailChatScreen() {
 
       {/* Header */}
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
+        <TouchableOpacity onPress={() => safeBack()} style={styles.backButton}>
           <Ionicons name="chevron-back" size={24} color={Colors.text} />
         </TouchableOpacity>
 
@@ -174,13 +200,13 @@ export default function EmailChatScreen() {
         <View style={styles.headerActions}>
           <TouchableOpacity
             style={styles.headerButton}
-            onPress={() => router.push(`/voice-call/${id}`)}
+            onPress={() => router.push(toVoiceCallRoute({ userId: id }))}
           >
             <Ionicons name="call" size={18} color={Colors.primary} />
           </TouchableOpacity>
           <TouchableOpacity
             style={styles.headerButton}
-            onPress={() => router.push(`/video-call/${id}`)}
+            onPress={() => router.push(toVideoCallRoute({ userId: id }))}
           >
             <Ionicons name="videocam" size={18} color={Colors.primary} />
           </TouchableOpacity>
@@ -269,6 +295,9 @@ export default function EmailChatScreen() {
 
       {/* Reply Input */}
       <View style={[styles.replyContainer, { paddingBottom: insets.bottom + Spacing.sm }]}>
+        {sendError ? (
+          <Text style={styles.sendErrorText}>{sendError}</Text>
+        ) : null}
         <TouchableOpacity style={styles.attachButton}>
           <Ionicons name="attach" size={24} color={Colors.primary} />
         </TouchableOpacity>
@@ -287,15 +316,22 @@ export default function EmailChatScreen() {
         </TouchableOpacity>
 
         <TouchableOpacity
-          style={[styles.sendButton, !replyText.trim() && styles.sendButtonDisabled]}
+          style={[
+            styles.sendButton,
+            (!replyText.trim() || isSending) && styles.sendButtonDisabled,
+          ]}
           onPress={sendReply}
-          disabled={!replyText.trim()}
+          disabled={!replyText.trim() || isSending}
         >
-          <Ionicons
-            name="send"
-            size={20}
-            color={replyText.trim() ? Colors.background : Colors.textMuted}
-          />
+          {isSending ? (
+            <ActivityIndicator size="small" color={Colors.background} />
+          ) : (
+            <Ionicons
+              name="send"
+              size={20}
+              color={replyText.trim() ? Colors.background : Colors.textMuted}
+            />
+          )}
         </TouchableOpacity>
       </View>
     </KeyboardAvoidingView>
@@ -463,6 +499,14 @@ const styles = StyleSheet.create({
     borderTopColor: Colors.border,
     backgroundColor: Colors.background,
     gap: Spacing.sm,
+  },
+  sendErrorText: {
+    position: 'absolute',
+    top: -18,
+    left: Spacing.lg,
+    right: Spacing.lg,
+    ...Typography.caption,
+    color: Colors.error,
   },
   attachButton: {
     padding: Spacing.xs,

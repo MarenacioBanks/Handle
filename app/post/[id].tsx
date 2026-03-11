@@ -12,7 +12,8 @@ import { Colors, Spacing, Typography, BorderRadius } from '@/constants/theme';
 import { Ionicons } from '@expo/vector-icons';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { router, useLocalSearchParams } from 'expo-router';
+import { router } from 'expo-router';
+import { safeBack } from '@/lib/routes';
 import { useState } from 'react';
 import { useImageGeneration } from '@fastshot/ai';
 import * as Haptics from 'expo-haptics';
@@ -44,11 +45,11 @@ const MOCK_COMMENTS: Comment[] = [
 
 export default function PostDetail() {
   const insets = useSafeAreaInsets();
-  const { id } = useLocalSearchParams();
+  // post id is currently unused in this mock screen
   const [comment, setComment] = useState('');
   const [isLiked, setIsLiked] = useState(false);
   const [likes, setLikes] = useState(234);
-  const [showAIEnhance, setShowAIEnhance] = useState(false);
+  // const [showAIEnhance, setShowAIEnhance] = useState(false);
 
   const { generateImage, isLoading: isEnhancing } = useImageGeneration();
 
@@ -59,7 +60,7 @@ export default function PostDetail() {
   };
 
   const enhanceImage = async () => {
-    setShowAIEnhance(true);
+    // setShowAIEnhance(true);
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
 
     try {
@@ -95,7 +96,7 @@ export default function PostDetail() {
 
       {/* Header */}
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()}>
+        <TouchableOpacity onPress={() => safeBack()}>
           <Ionicons name="chevron-back" size={24} color={Colors.text} />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>Post</Text>

@@ -78,7 +78,7 @@ export function NetworkPulseIndicator({ showLabel = false, size = 'small' }: Net
       pulseAnimation.stop();
       glowAnimation.stop();
     };
-  }, [metrics.quality, isUnconfigured]);
+  }, [glowAnim, metrics.quality, isUnconfigured, pulseAnim]);
 
   const getPulseDuration = (quality: NetworkQuality): number => {
     switch (quality) {

@@ -77,7 +77,7 @@ export function TypingIndicator({ handle, visible }: TypingIndicatorProps) {
         useNativeDriver: true,
       }).start();
     }
-  }, [visible]);
+  }, [dot1Anim, dot2Anim, dot3Anim, fadeAnim, visible]);
 
   if (!visible) return null;
 

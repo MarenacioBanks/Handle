@@ -1,7 +1,7 @@
 import { View, Text, StyleSheet, Animated } from 'react-native';
 import { Colors, Spacing, Typography, BorderRadius } from '@/constants/theme';
 import { Ionicons } from '@expo/vector-icons';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTextGeneration } from '@fastshot/ai';
 
 type Tone = 'professional' | 'urgent' | 'friendly' | 'neutral' | 'tense';
@@ -18,29 +18,7 @@ export function ToneAnalysisBadge({ message, onToneDetected }: ToneAnalysisBadge
 
   const { generateText } = useTextGeneration();
 
-  useEffect(() => {
-    analyzeTone();
-  }, [message]);
-
-  useEffect(() => {
-    // Glow animation
-    Animated.loop(
-      Animated.sequence([
-        Animated.timing(glowAnim, {
-          toValue: 1,
-          duration: 1200,
-          useNativeDriver: true,
-        }),
-        Animated.timing(glowAnim, {
-          toValue: 0.5,
-          duration: 1200,
-          useNativeDriver: true,
-        }),
-      ])
-    ).start();
-  }, []);
-
-  const analyzeTone = async () => {
+  const analyzeTone = useCallback(async () => {
     if (message.length < 5) {
       setTone('neutral');
       return;
@@ -73,7 +51,31 @@ Respond with only one word - no explanation, no punctuation.`;
     } finally {
       setIsAnalyzing(false);
     }
-  };
+  }, [generateText, message, onToneDetected]);
+
+  useEffect(() => {
+    // Run analysis when message changes
+    void analyzeTone();
+  }, [analyzeTone]);
+
+  useEffect(() => {
+    // Glow animation
+    Animated.loop(
+      Animated.sequence([
+        Animated.timing(glowAnim, {
+          toValue: 1,
+          duration: 1200,
+          useNativeDriver: true,
+        }),
+        Animated.timing(glowAnim, {
+          toValue: 0.5,
+          duration: 1200,
+          useNativeDriver: true,
+        }),
+      ])
+    ).start();
+  }, [glowAnim]);
+
 
   const getToneColor = () => {
     switch (tone) {

@@ -12,6 +12,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router, useLocalSearchParams } from 'expo-router';
+import { safeBack } from '@/lib/routes';
 import { useState, useRef, useEffect } from 'react';
 import * as Haptics from 'expo-haptics';
 
@@ -33,6 +34,7 @@ export default function PingScreen() {
   const [isPinging, setIsPinging] = useState(false);
 
   const isNewPing = id === 'new';
+  void isNewPing;
 
   useEffect(() => {
     // Continuous pulse animation
@@ -50,7 +52,7 @@ export default function PingScreen() {
         }),
       ])
     ).start();
-  }, []);
+  }, [pulseAnim]);
 
   const sendPing = async () => {
     const statusToSend = customStatus || selectedStatus;
@@ -65,7 +67,7 @@ export default function PingScreen() {
     setTimeout(async () => {
       await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       setIsPinging(false);
-      router.back();
+      safeBack();
     }, 1500);
   };
 
@@ -81,7 +83,7 @@ export default function PingScreen() {
 
       {/* Header */}
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
+        <TouchableOpacity onPress={() => safeBack()} style={styles.backButton}>
           <Ionicons name="close" size={28} color={Colors.text} />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>Send Ping</Text>

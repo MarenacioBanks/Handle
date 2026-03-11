@@ -1,4 +1,4 @@
-import { View, Text, StyleSheet, Animated } from 'react-native';
+import { Text, StyleSheet, Animated } from 'react-native';
 import { Colors, Typography } from '@/constants/theme';
 import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useRef } from 'react';
@@ -30,7 +30,7 @@ export function MessageStatusIndicator({ status, timestamp }: MessageStatusIndic
         useNativeDriver: true,
       }).start();
     }
-  }, [status]);
+  }, [checkAnim, fadeAnim, status]);
 
   const getStatusIcon = (): keyof typeof Ionicons.glyphMap => {
     switch (status) {

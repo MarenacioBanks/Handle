@@ -29,7 +29,7 @@ export function ConnectionStatusBanner({ initiallyExpanded = false }: Connection
       delay: 200,
       useNativeDriver: true,
     }).start();
-  }, [isOperational]);
+  }, [isOperational, slideAnim]);
 
   // Don't render if everything is operational
   if (isOperational) return null;

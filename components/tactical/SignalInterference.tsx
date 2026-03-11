@@ -104,7 +104,7 @@ export function SignalInterference({
         })
       ).start();
     }
-  }, [visible]);
+  }, [glitchAnim, pulseAnim, scanLineAnim, staticAnim, visible]);
 
   const getErrorIcon = () => {
     switch (errorType) {

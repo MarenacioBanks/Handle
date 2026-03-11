@@ -14,6 +14,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
+import { safeBack } from '@/lib/routes';
 import { useState, useRef, useEffect } from 'react';
 import * as Haptics from 'expo-haptics';
 import * as ImagePicker from 'expo-image-picker';
@@ -22,11 +23,7 @@ import { BlurView } from 'expo-blur';
 // Note: Canvas annotation feature requires @shopify/react-native-skia package
 // Simplified annotation for now - can be enhanced with drawing library later
 
-interface AnnotationPath {
-  x: number;
-  y: number;
-  color: string;
-}
+// (Annotation drawing types removed for now; re-add when implementing drawing)
 
 interface FeatureVote {
   id: string;
@@ -73,8 +70,9 @@ export default function BetaFeedbackScreen() {
   const [bugDescription, setBugDescription] = useState('');
   const [screenshot, setScreenshot] = useState<string | null>(null);
   const [isAnnotating, setIsAnnotating] = useState(false);
-  const [annotations, setAnnotations] = useState<AnnotationPath[]>([]);
-  const [currentPath, setCurrentPath] = useState<AnnotationPath | null>(null);
+  // Annotation drawing feature is stubbed (kept for future implementation)
+  // const [annotations, setAnnotations] = useState<AnnotationPath[]>([]);
+  // const [currentPath, setCurrentPath] = useState<AnnotationPath | null>(null);
   const [featureVotes, setFeatureVotes] = useState(MOCK_FEATURES);
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
 
@@ -113,7 +111,7 @@ export default function BetaFeedbackScreen() {
         }),
       ])
     ).start();
-  }, []);
+  }, [glowAnim, pulseAnim]);
 
   const handleScreenshot = async () => {
     const result = await ImagePicker.launchImageLibraryAsync({
@@ -143,7 +141,7 @@ export default function BetaFeedbackScreen() {
           onPress: () => {
             setBugDescription('');
             setScreenshot(null);
-            setAnnotations([]);
+            // Annotation feature is currently stubbed.
           },
         },
       ]
@@ -206,7 +204,7 @@ export default function BetaFeedbackScreen() {
 
       {/* Header */}
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
+        <TouchableOpacity onPress={() => safeBack()} style={styles.backButton}>
           <Ionicons name="chevron-back" size={24} color={Colors.text} />
         </TouchableOpacity>
         <View style={styles.headerTitleContainer}>
@@ -290,7 +288,9 @@ export default function BetaFeedbackScreen() {
                       </TouchableOpacity>
                       <TouchableOpacity
                         style={styles.toolButton}
-                        onPress={() => setAnnotations([])}
+                        onPress={() => {
+                          // Annotation feature is currently stubbed.
+                        }}
                       >
                         <Ionicons name="trash" size={20} color={Colors.textSecondary} />
                       </TouchableOpacity>

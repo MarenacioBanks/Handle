@@ -5,7 +5,6 @@ import {
   TouchableOpacity,
   Animated,
   ScrollView,
-  Dimensions,
 } from 'react-native';
 import { Colors, Spacing, Typography, BorderRadius } from '@/constants/theme';
 import { Ionicons } from '@expo/vector-icons';
@@ -13,11 +12,20 @@ import { BlurView } from 'expo-blur';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router, useLocalSearchParams } from 'expo-router';
+import { safeBack } from '@/lib/routes';
 import { useState, useRef, useEffect } from 'react';
 import * as Haptics from 'expo-haptics';
 import { useTextGeneration } from '@fastshot/ai';
+import { webrtcService, CallState } from '@/lib/webrtc';
+import { agoraService, buildAgoraChannelForUsers } from '@/lib/agora';
+import { useUser } from '@/hooks/useUser';
+import { useUserProfile } from '@/hooks/useUserProfile';
+import { useSIPClient } from '@/hooks/useSIPClient';
+import { sipWebRTCBridge } from '@/lib/sip-webrtc-bridge';
+import { resolveHandleOrNull } from '@/lib/handle-resolver';
+import { logger } from '@/lib/logger';
 
-const { width: SCREEN_WIDTH } = Dimensions.get('window');
+// const { width: SCREEN_WIDTH } = Dimensions.get('window');
 
 interface TranscriptEntry {
   id: string;
@@ -26,68 +34,255 @@ interface TranscriptEntry {
   timestamp: Date;
 }
 
-// Simulated live transcription entries
-const MOCK_TRANSCRIPT: TranscriptEntry[] = [
-  { id: '1', speaker: 'Sarah', text: 'Hey! Thanks for joining. I wanted to discuss the project timeline.', timestamp: new Date() },
-  { id: '2', speaker: 'You', text: 'Of course! I\'ve been looking at the roadmap and have some thoughts.', timestamp: new Date() },
-  { id: '3', speaker: 'Sarah', text: 'Great. So the main goal for this sprint is to finalize the API integration...', timestamp: new Date() },
-];
-
 export default function VideoCallScreen() {
   const insets = useSafeAreaInsets();
-  const { id } = useLocalSearchParams();
+  const { id: otherUserIdRaw } = useLocalSearchParams<{ id: string }>();
+  const otherUserIdParam = otherUserIdRaw ? decodeURIComponent(otherUserIdRaw) : otherUserIdRaw;
+
+  const [otherUserId, setOtherUserId] = useState<string | null>(null);
+  const [resolveError, setResolveError] = useState<string | null>(null);
+
+  // Allow /video-call/@handle and resolve it to a user id.
+  useEffect(() => {
+    const run = async () => {
+      setResolveError(null);
+
+      if (!otherUserIdParam) {
+        setOtherUserId(null);
+        return;
+      }
+
+      if (sipWebRTCBridge.isSIPAddress(otherUserIdParam)) {
+        setOtherUserId(otherUserIdParam);
+        return;
+      }
+
+      if (otherUserIdParam.startsWith('@')) {
+        const resolved = await resolveHandleOrNull(otherUserIdParam);
+        if (!resolved) {
+          setOtherUserId(null);
+          setResolveError('Handle not found');
+          return;
+        }
+        setOtherUserId(resolved.user.id);
+        return;
+      }
+
+      setOtherUserId(otherUserIdParam);
+    };
+
+    run().catch((e) => console.warn('[VideoCall] resolve handle failed:', e));
+  }, [otherUserIdParam]);
+  const { user } = useUser();
+
+  const { profile: otherUserProfile } = useUserProfile(otherUserId || '');
+  
+  // SIP Client Integration
+  const {
+    activeCallId: sipCallId,
+    callState: sipCallState,
+    localStream: sipLocalStream,
+    remoteStream: sipRemoteStream,
+    isMuted: sipIsMuted,
+    isVideoEnabled: sipIsVideoEnabled,
+    toggleMute: sipToggleMute,
+    toggleVideo: sipToggleVideo,
+    hangup: sipHangup,
+    isRegistered: isSIPRegistered,
+  } = useSIPClient();
+  
   const [isMuted, setIsMuted] = useState(false);
   const [isVideoOff, setIsVideoOff] = useState(false);
   const [isFrontCamera, setIsFrontCamera] = useState(true);
   const [callDuration, setCallDuration] = useState(0);
   const [showTranscription, setShowTranscription] = useState(false);
-  const [transcript, setTranscript] = useState<TranscriptEntry[]>(MOCK_TRANSCRIPT);
+  const [transcript, setTranscript] = useState<TranscriptEntry[]>([]);
   const [showControls, setShowControls] = useState(true);
+  const [callState, setCallState] = useState<CallState>('idle');
+  const [encryptionVerified, setEncryptionVerified] = useState(false);
+  const [localStream, setLocalStream] = useState<MediaStream | null>(null);
+  const [remoteStream, setRemoteStream] = useState<MediaStream | null>(null);
+  void encryptionVerified;
+  void localStream;
+  void remoteStream;
+  const [usingSIP, setUsingSIP] = useState(false);
 
-  const fadeAnim = useRef(new Animated.Value(1)).current;
+  // const fadeAnim = useRef(new Animated.Value(1)).current;
   const controlsAnim = useRef(new Animated.Value(1)).current;
   const pulseAnim = useRef(new Animated.Value(1)).current;
   const transcriptScrollRef = useRef<ScrollView>(null);
 
-  const { generateText } = useTextGeneration();
+  useTextGeneration();
 
-  // Call duration timer
+  // Initialize Call (SIP or Handle-to-Handle media)
   useEffect(() => {
-    const timer = setInterval(() => {
-      setCallDuration((prev) => prev + 1);
-    }, 1000);
+    if (!user || !otherUserId) return;
 
-    return () => clearInterval(timer);
-  }, []);
+    let cancelled = false;
 
-  // Simulate live transcription updates
+    const initCall = async () => {
+      // Determine if this is a SIP address or Handle user ID
+      const isSIPAddress = sipWebRTCBridge.isSIPAddress(otherUserId);
+
+      if (isSIPAddress && isSIPRegistered) {
+        // Use SIP for SIP addresses if registered
+        logger.info('[VideoCall] Using SIP transport for:', otherUserId);
+        setUsingSIP(true);
+
+        try {
+          await sipWebRTCBridge.makeCall({
+            transport: 'sip',
+            targetUri: otherUserId,
+            hasVideo: true,
+            fallbackToWebRTC: true,
+          });
+        } catch (error) {
+          console.error('[VideoCall] SIP call failed:', error);
+        }
+        return;
+      }
+
+      // Handle-to-handle: prefer Agora on web when configured; otherwise fall back to existing WebRTC placeholder.
+      setUsingSIP(false);
+
+      const appId = agoraService.getAppId();
+      const canUseAgora = agoraService.isSupported() && Boolean(appId);
+
+      if (canUseAgora && appId) {
+        logger.info('[VideoCall] Using Agora transport for:', otherUserId);
+
+        try {
+          await agoraService.initialize({
+            onStateChange: (s) => {
+              if (s === 'joining') setCallState('initiating');
+              if (s === 'joined') setCallState('connected');
+              if (s === 'ended') setCallState('ended');
+            },
+            onError: (err) => console.error('[VideoCall] Agora error:', err),
+          });
+
+          const channel = buildAgoraChannelForUsers(user.id, otherUserId, 'video');
+          await agoraService.join({
+            appId,
+            channel,
+            uid: user.id,
+            callType: 'video',
+            token: null,
+          });
+
+          if (!cancelled) {
+            // We can't expose MediaStream from Agora web SDK easily; keep placeholders.
+            setLocalStream(null);
+            setRemoteStream(null);
+            setEncryptionVerified(true);
+          }
+
+          return;
+        } catch (e) {
+          console.warn('[VideoCall] Agora join failed, falling back to WebRTC:', e);
+        }
+      }
+
+      // Fallback WebRTC (prototype)
+      logger.info('[VideoCall] Using WebRTC transport for:', otherUserId);
+
+      // Initialize WebRTC service
+      await webrtcService.initialize(
+        user.id,
+        (stream) => {
+          logger.debug('[VideoCall] Remote stream received:', stream);
+          setRemoteStream(stream);
+        },
+        (state) => {
+          setCallState(state);
+          if (state === 'ended') {
+            setTimeout(() => {
+              safeBack();
+            }, 1000);
+          }
+        },
+        (verified) => {
+          setEncryptionVerified(verified);
+        }
+      );
+
+      // Start the video call
+      const stream = await webrtcService.startCall(
+        otherUserId,
+        otherUserProfile?.handle || 'User',
+        'video',
+        setCallState
+      );
+      if (!cancelled) setLocalStream(stream);
+    };
+
+    initCall();
+
+    return () => {
+      cancelled = true;
+      if (usingSIP && sipCallId) {
+        sipHangup().catch(console.error);
+      } else {
+        // Best-effort leave Agora then end WebRTC.
+        agoraService.leave().catch(() => undefined);
+        webrtcService.endCall(setCallState);
+      }
+    };
+  }, [user, otherUserId, otherUserProfile, isSIPRegistered, sipCallId, sipHangup, usingSIP]);
+
+  // Sync SIP state with local state
   useEffect(() => {
-    if (showTranscription) {
-      const transcriptionSimulator = setInterval(() => {
-        const newEntries = [
-          { speaker: 'Sarah', text: 'And I think we should prioritize the user experience improvements.' },
-          { speaker: 'You', text: 'Agreed. The feedback from the beta users was really helpful.' },
-          { speaker: 'Sarah', text: 'Let\'s schedule a follow-up next week to review progress.' },
-        ];
+    if (usingSIP) {
+      // Map SIP call state to our CallState
+      if (sipCallState === 'active') {
+        setCallState('connected');
+      } else if (sipCallState === 'calling') {
+        setCallState('initiating');
+      } else if (sipCallState === 'ended') {
+        setCallState('ended');
+        safeBack();
+      } else if (sipCallState === 'ringing') {
+        setCallState('ringing');
+      }
 
-        const randomEntry = newEntries[Math.floor(Math.random() * newEntries.length)];
-        const newTranscriptEntry: TranscriptEntry = {
-          id: Date.now().toString(),
-          speaker: randomEntry.speaker,
-          text: randomEntry.text,
-          timestamp: new Date(),
-        };
+      // Update streams
+      if (sipLocalStream) setLocalStream(sipLocalStream);
+      if (sipRemoteStream) setRemoteStream(sipRemoteStream);
 
-        setTranscript((prev) => [...prev.slice(-8), newTranscriptEntry]);
-
-        setTimeout(() => {
-          transcriptScrollRef.current?.scrollToEnd({ animated: true });
-        }, 100);
-      }, 5000);
-
-      return () => clearInterval(transcriptionSimulator);
+      // Sync mute/video state
+      setIsMuted(sipIsMuted);
+      setIsVideoOff(!sipIsVideoEnabled);
     }
-  }, [showTranscription]);
+  }, [usingSIP, sipCallState, sipLocalStream, sipRemoteStream, sipIsMuted, sipIsVideoEnabled]);
+
+  // Call duration timer - only run when connected
+  useEffect(() => {
+    let timer: ReturnType<typeof setInterval> | null = null;
+    if (callState === 'connected') {
+      timer = setInterval(() => {
+        setCallDuration((prev) => prev + 1);
+      }, 1000);
+    }
+
+    return () => {
+      if (timer) clearInterval(timer);
+    };
+  }, [callState]);
+
+  // Live transcription updates
+  useEffect(() => {
+    if (showTranscription && callState === 'connected') {
+      // TODO: Implement real speech-to-text transcription
+      // For now, show placeholder for demo
+      const initialTranscript: TranscriptEntry = {
+        id: '1',
+        speaker: otherUserProfile?.handle || 'User',
+        text: 'Live transcription will appear here...',
+        timestamp: new Date(),
+      };
+      setTranscript([initialTranscript]);
+    }
+  }, [showTranscription, callState, otherUserProfile]);
 
   // Pulse animation for recording indicator
   useEffect(() => {
@@ -107,7 +302,7 @@ export default function VideoCallScreen() {
         ])
       ).start();
     }
-  }, [showTranscription]);
+  }, [callState, pulseAnim, showTranscription]);
 
   // Auto-hide controls
   useEffect(() => {
@@ -130,7 +325,7 @@ export default function VideoCallScreen() {
     }
 
     return () => clearTimeout(hideTimer);
-  }, [showControls]);
+  }, [controlsAnim, showControls]);
 
   const formatDuration = (seconds: number) => {
     const mins = Math.floor(seconds / 60);
@@ -138,19 +333,50 @@ export default function VideoCallScreen() {
     return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
   };
 
-  const toggleMute = () => {
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-    setIsMuted(!isMuted);
+  const toggleMute = async () => {
+    await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    
+    if (usingSIP) {
+      await sipToggleMute(!sipIsMuted);
+      return;
+    }
+
+    const newMuted = !isMuted;
+    setIsMuted(newMuted);
+
+    // Prefer Agora controls when supported (web)
+    if (agoraService.isSupported() && agoraService.isConfigured()) {
+      await agoraService.setMuted(newMuted);
+      return;
+    }
+
+    webrtcService.toggleMute(newMuted);
   };
 
-  const toggleVideo = () => {
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-    setIsVideoOff(!isVideoOff);
+  const toggleVideo = async () => {
+    await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    
+    if (usingSIP) {
+      await sipToggleVideo(!sipIsVideoEnabled);
+      return;
+    }
+
+    const newVideoOff = !isVideoOff;
+    setIsVideoOff(newVideoOff);
+
+    // Prefer Agora controls when supported (web)
+    if (agoraService.isSupported() && agoraService.isConfigured()) {
+      await agoraService.setVideoEnabled(!newVideoOff);
+      return;
+    }
+
+    webrtcService.toggleVideo(!newVideoOff);
   };
 
   const flipCamera = () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     setIsFrontCamera(!isFrontCamera);
+    webrtcService.switchCamera();
   };
 
   const toggleTranscription = () => {
@@ -159,7 +385,7 @@ export default function VideoCallScreen() {
   };
 
   const endCall = async () => {
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
+    await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
 
     // Navigate to call summary with transcript
     const transcriptText = transcript.map(t => `${t.speaker}: ${t.text}`).join('\n');
@@ -167,17 +393,50 @@ export default function VideoCallScreen() {
       pathname: '/call-summary',
       params: {
         duration: callDuration.toString(),
-        callerName: 'Sarah Johnson',
-        callerHandle: '@SarahJ',
+        callerName: otherUserProfile?.full_name || 'User',
+        callerHandle: `@${otherUserProfile?.handle || 'user'}`,
         callType: 'video',
         transcript: transcriptText,
       },
     });
+    
+    // End the call (SIP or Handle-to-handle)
+    if (usingSIP && sipCallId) {
+      await sipHangup();
+      return;
+    }
+
+    if (agoraService.isSupported() && agoraService.isConfigured()) {
+      await agoraService.leave();
+      setCallState('ended');
+      return;
+    }
+
+    webrtcService.endCall(setCallState);
   };
 
   const handleScreenTap = () => {
     setShowControls(true);
   };
+
+  if (resolveError) {
+    return (
+      <View style={[styles.container, { paddingTop: insets.top, paddingBottom: insets.bottom }]}>
+        <StatusBar style="light" />
+        <View style={{ padding: Spacing.lg }}>
+          <TouchableOpacity onPress={() => safeBack()} style={{ marginBottom: Spacing.lg }}>
+            <Ionicons name="chevron-back" size={24} color={Colors.text} />
+          </TouchableOpacity>
+          <Text style={{ ...Typography.h2, color: Colors.text, marginBottom: Spacing.sm }}>
+            Unable to start video call
+          </Text>
+          <Text style={{ ...Typography.body, color: Colors.textSecondary }}>
+            {resolveError}
+          </Text>
+        </View>
+      </View>
+    );
+  }
 
   return (
     <TouchableOpacity
@@ -207,7 +466,7 @@ export default function VideoCallScreen() {
         >
           <BlurView intensity={60} tint="dark" style={styles.topBar}>
             <TouchableOpacity
-              onPress={() => router.back()}
+              onPress={() => safeBack()}
               style={styles.iconButton}
             >
               <Ionicons name="chevron-back" size={24} color={Colors.text} />

@@ -17,6 +17,7 @@ import { router } from 'expo-router';
 import { useState, useRef, useEffect } from 'react';
 import { BlurView } from 'expo-blur';
 import * as Haptics from 'expo-haptics';
+import { supabase, isSupabaseConfigured, getMissingConfigKeys } from '@/lib/supabase';
 
 export default function LoginScreen() {
   const insets = useSafeAreaInsets();
@@ -73,7 +74,7 @@ export default function LoginScreen() {
       ).start();
     };
     animatePulses();
-  }, []);
+  }, [pulse1, pulse2, pulse3]);
 
   const handleLogin = async () => {
     if (!email || !password) {
@@ -81,16 +82,30 @@ export default function LoginScreen() {
       return;
     }
 
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    if (!isSupabaseConfigured || !supabase) {
+      Alert.alert(
+        'Backend not configured',
+        `Missing: ${getMissingConfigKeys().join(', ') || 'EXPO_PUBLIC_SUPABASE_URL / EXPO_PUBLIC_SUPABASE_ANON_KEY'}`
+      );
+      return;
+    }
+
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => undefined);
     setIsLoading(true);
 
     try {
-      // TODO: Implement actual auth once Supabase is connected
-      // For now, redirect to onboarding
-      setTimeout(() => {
-        router.replace('/(auth)/onboarding');
-      }, 1000);
-    } catch (error) {
+      const { error } = await supabase.auth.signInWithPassword({
+        email: email.trim(),
+        password,
+      });
+
+      if (error) {
+        Alert.alert('Error', error.message);
+        return;
+      }
+
+      router.replace('/(auth)/onboarding');
+    } catch {
       Alert.alert('Error', 'Failed to sign in. Please try again.');
     } finally {
       setIsLoading(false);
@@ -228,6 +243,12 @@ export default function LoginScreen() {
           <TouchableOpacity style={styles.forgotPassword}>
             <Text style={styles.forgotPasswordText}>Forgot Password?</Text>
           </TouchableOpacity>
+
+          <TouchableOpacity style={styles.signupLinkButton} onPress={() => router.push('/(auth)/signup')}>
+            <Text style={styles.signupLinkText}>Create Account</Text>
+          </TouchableOpacity>
+
+          
         </BlurView>
 
         {/* OAuth Options */}
@@ -239,9 +260,13 @@ export default function LoginScreen() {
           </View>
 
           <View style={styles.oauthButtons}>
-            <TouchableOpacity style={styles.oauthButton} disabled={isLoading}>
-              <Ionicons name="logo-google" size={24} color={Colors.text} />
-            </TouchableOpacity>
+           <TouchableOpacity
+            style={[styles.loginButton, styles.oauthButton, isLoading && styles.loginButtonDisabled]}
+            onPress={() => Alert.alert('Coming Soon', 'OAuth login is coming soon!')}
+            disabled={isLoading}
+          >
+            <Ionicons name="logo-google" size={24} color={Colors.text} />
+          </TouchableOpacity>
             {Platform.OS === 'ios' && (
               <TouchableOpacity style={styles.oauthButton} disabled={isLoading}>
                 <Ionicons name="logo-apple" size={24} color={Colors.text} />
@@ -254,7 +279,7 @@ export default function LoginScreen() {
         <View style={styles.signupSection}>
           <Text style={styles.signupText}>Don&apos;t have a Handle? </Text>
           <TouchableOpacity onPress={() => router.push('/(auth)/signup')}>
-            <Text style={styles.signupLink}>Create Account</Text>
+            <Text style={styles.signupLinkText}>Create Account</Text>
           </TouchableOpacity>
         </View>
       </View>
@@ -421,7 +446,11 @@ const styles = StyleSheet.create({
     ...Typography.body,
     color: Colors.textSecondary,
   },
-  signupLink: {
+  signupLinkButton: {
+    alignItems: 'center',
+    marginTop: Spacing.md,
+  },
+  signupLinkText: {
     ...Typography.body,
     color: Colors.primary,
     fontWeight: '600',

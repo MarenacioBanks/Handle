@@ -1,24 +1,27 @@
 import { supabase, isSupabaseConfigured } from './supabase';
+import { logger } from './logger';
 import { RealtimeChannel } from '@supabase/supabase-js';
 import * as Haptics from 'expo-haptics';
 
 export type PresenceStatus = 'available' | 'ghost' | 'in-mission' | 'offline';
+// NOTE: The current Supabase `messages` table schema is defined in `lib/database.types.ts`.
+// It uses `sender_id` and `receiver_id`, and does not include delivery status fields.
+// UI-level message status.
+// Note: The database schema only persists `read_at` currently.
 export type MessageStatus = 'sending' | 'sent' | 'delivered' | 'read';
 
 export interface RealtimeMessage {
   id: string;
-  from_user_id: string;
-  to_user_id: string;
-  from_handle: string;
-  to_handle: string;
-  content: string;
-  type: 'text' | 'voice' | 'image' | 'file';
-  status: MessageStatus;
-  media_uri?: string;
-  voice_duration?: number;
-  created_at: string;
-  read_at?: string;
-  delivered_at?: string;
+  sender_id: string;
+  receiver_id: string;
+  content: string | null;
+  created_at: string | null;
+  read_at: string | null;
+  media_url: string | null;
+  media_type: string | null;
+  media_size: number | null;
+  media_mime_type: string | null;
+  media_duration: number | null;
 }
 
 export interface PresenceState {
@@ -46,6 +49,9 @@ class RealtimeService {
   private callChannel: RealtimeChannel | null = null;
   private currentUserId: string | null = null;
 
+  /** Last known presence snapshot keyed by user id */
+  private lastPresenceStates: Record<string, PresenceState> = {};
+
   /**
    * Initialize real-time messaging channel
    */
@@ -66,7 +72,7 @@ class RealtimeService {
           event: 'INSERT',
           schema: 'public',
           table: 'messages',
-          filter: `to_user_id=eq.${userId}`,
+          filter: `receiver_id=eq.${userId}`,
         },
         (payload) => {
           const message = payload.new as RealtimeMessage;
@@ -80,7 +86,7 @@ class RealtimeService {
           event: 'UPDATE',
           schema: 'public',
           table: 'messages',
-          filter: `to_user_id=eq.${userId}`,
+          filter: `receiver_id=eq.${userId}`,
         },
         (payload) => {
           const message = payload.new as RealtimeMessage;
@@ -120,24 +126,38 @@ class RealtimeService {
     this.presenceChannel
       .on('presence', { event: 'sync' }, () => {
         const state = this.presenceChannel?.presenceState();
-        if (state) {
-          const formattedState: Record<string, PresenceState> = {};
-          Object.keys(state).forEach((key) => {
-            const userStates = state[key];
-            if (userStates && userStates.length > 0) {
-              // Type assertion is safe here as we control the tracked data structure
-              formattedState[key] = userStates[0] as unknown as PresenceState;
-            }
-          });
-          onPresenceChange(formattedState);
-        }
+        if (!state) return;
+
+        const formattedState: Record<string, PresenceState> = {};
+        Object.keys(state).forEach((key) => {
+          const userStates = state[key];
+          if (userStates && userStates.length > 0) {
+            // Type assertion is safe here as we control the tracked data structure
+            formattedState[key] = userStates[0] as unknown as PresenceState;
+          }
+        });
+
+        this.lastPresenceStates = formattedState;
+        onPresenceChange(formattedState);
       })
       .on('presence', { event: 'join' }, ({ key, newPresences }) => {
-        console.log('User joined:', key, newPresences);
+        logger.debug('[Realtime] User joined:', key, newPresences);
+
+        const p = (newPresences?.[0] as unknown as PresenceState | undefined);
+        if (p?.user_id) {
+          this.lastPresenceStates[p.user_id] = p;
+        }
+
         Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
       })
       .on('presence', { event: 'leave' }, ({ key, leftPresences }) => {
-        console.log('User left:', key, leftPresences);
+        logger.debug('[Realtime] User left:', key, leftPresences);
+
+        // Supabase presence leave doesn't always include the full payload shape.
+        // Best-effort: remove by key (we use userId as key).
+        if (typeof key === 'string') {
+          delete this.lastPresenceStates[key];
+        }
       })
       .subscribe(async (status) => {
         if (status === 'SUBSCRIBED') {
@@ -159,11 +179,37 @@ class RealtimeService {
    */
   async updatePresence(status: PresenceStatus) {
     if (this.presenceChannel && this.currentUserId) {
-      await this.presenceChannel.track({
+      const payload = {
         status,
         last_seen: new Date().toISOString(),
-      });
+      };
+
+      await this.presenceChannel.track(payload);
+
+      // Keep local snapshot updated for the current user.
+      const existing = this.lastPresenceStates[this.currentUserId];
+      if (existing) {
+        this.lastPresenceStates[this.currentUserId] = {
+          ...existing,
+          ...payload,
+        } as PresenceState;
+      }
     }
+  }
+
+  /**
+   * Get last known presence snapshot.
+   * Note: Only populated after `initializePresence()` has been called.
+   */
+  getPresenceSnapshot(): Record<string, PresenceState> {
+    return { ...this.lastPresenceStates };
+  }
+
+  /**
+   * Get last known presence for a specific user.
+   */
+  getPresenceForUser(userId: string): PresenceState | null {
+    return this.lastPresenceStates[userId] ?? null;
   }
 
   /**
@@ -171,11 +217,14 @@ class RealtimeService {
    */
   async sendMessage(
     toUserId: string,
-    toHandle: string,
     content: string,
-    type: 'text' | 'voice' | 'image' | 'file' = 'text',
-    mediaUri?: string,
-    voiceDuration?: number
+    media?: {
+      url: string;
+      type?: string;
+      size?: number;
+      mimeType?: string;
+      duration?: number;
+    }
   ): Promise<RealtimeMessage | null> {
     if (!isSupabaseConfigured || !supabase) {
       console.warn('[Realtime] Send message unavailable — Supabase not configured');
@@ -186,20 +235,18 @@ class RealtimeService {
       throw new Error('User not initialized');
     }
 
-    const { data: userData } = await supabase.auth.getUser();
-    const fromHandle = userData?.user?.user_metadata?.handle || '@user';
-
-    const message = {
-      from_user_id: this.currentUserId,
-      to_user_id: toUserId,
-      from_handle: fromHandle,
-      to_handle: toHandle,
-      content,
-      type,
-      status: 'sent' as MessageStatus,
-      media_uri: mediaUri,
-      voice_duration: voiceDuration,
+    const message: Partial<RealtimeMessage> & Pick<RealtimeMessage, 'sender_id' | 'receiver_id'> = {
+      sender_id: this.currentUserId,
+      receiver_id: toUserId,
+      content: content || null,
+      // Let the database set created_at if it has a default; otherwise provide one.
       created_at: new Date().toISOString(),
+      read_at: null,
+      media_url: media?.url ?? null,
+      media_type: media?.type ?? null,
+      media_size: media?.size ?? null,
+      media_mime_type: media?.mimeType ?? null,
+      media_duration: media?.duration ?? null,
     };
 
     const { data, error } = await supabase
@@ -219,15 +266,10 @@ class RealtimeService {
   /**
    * Mark message as delivered
    */
-  async markMessageDelivered(messageId: string) {
-    if (!supabase) return;
-    await supabase
-      .from('messages')
-      .update({
-        status: 'delivered',
-        delivered_at: new Date().toISOString(),
-      })
-      .eq('id', messageId);
+  // The current `messages` table does not include delivery status fields.
+  // Kept for backward compatibility with older callers.
+  async markMessageDelivered(_messageId: string) {
+    return;
   }
 
   /**
@@ -238,7 +280,6 @@ class RealtimeService {
     await supabase
       .from('messages')
       .update({
-        status: 'read',
         read_at: new Date().toISOString(),
       })
       .eq('id', messageId);
@@ -254,7 +295,7 @@ class RealtimeService {
       .from('messages')
       .select('*')
       .or(
-        `and(from_user_id.eq.${this.currentUserId},to_user_id.eq.${otherUserId}),and(from_user_id.eq.${otherUserId},to_user_id.eq.${this.currentUserId})`
+        `and(sender_id.eq.${this.currentUserId},receiver_id.eq.${otherUserId}),and(sender_id.eq.${otherUserId},receiver_id.eq.${this.currentUserId})`
       )
       .order('created_at', { ascending: true });
 
@@ -280,11 +321,18 @@ class RealtimeService {
 
     this.currentUserId = userId;
 
+    // IMPORTANT: Broadcast events are only delivered to subscribers of the *same* channel name.
+    // Using `calls:${userId}` means the callee never receives offers because they are subscribed
+    // to a different channel. Use a shared channel and filter by `to_user_id`.
+    //
+    // Security note: broadcast payloads are visible to all subscribers on the channel.
+    // For production, consider per-call channels with channel authorization.
     this.callChannel = supabase
-      .channel(`calls:${userId}`)
+      .channel('calls')
       .on('broadcast', { event: 'call-signal' }, ({ payload }) => {
-        if (payload.to_user_id === userId) {
-          onSignal(payload as CallSignal);
+        const signal = payload as CallSignal;
+        if (signal?.to_user_id === userId) {
+          onSignal(signal);
           Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
         }
       })

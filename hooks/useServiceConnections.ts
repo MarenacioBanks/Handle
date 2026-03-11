@@ -132,6 +132,22 @@ export function useServiceConnections(userId: string) {
     }
   };
 
+  const removeService = async (serviceId: string) => {
+    const client = supabase;
+    if (!client) throw new Error('Cloud backend not configured');
+    try {
+      const { error } = await client
+        .from('service_connections')
+        .delete()
+        .eq('id', serviceId);
+      if (error) throw error;
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    } catch (err) {
+      console.error('Error removing service:', err);
+      throw err;
+    }
+  };
+
   return {
     services,
     isLoading,
@@ -139,5 +155,6 @@ export function useServiceConnections(userId: string) {
     connectService,
     disconnectService,
     updateServiceStatus,
+    removeService,
   };
 }

@@ -1,9 +1,9 @@
-import { Tabs } from 'expo-router';
+import { Tabs, router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { TouchableOpacity, View, StyleSheet } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Colors, Spacing } from '@/constants/theme';
-import { router } from 'expo-router';
+import { Colors } from '@/constants/theme';
+import { toDialerRoute } from '@/lib/routes';
 import * as Haptics from 'expo-haptics';
 import { DynamicDataStreams } from '@/components/tactical/DynamicDataStreams';
 import { ConnectionStatusBanner } from '@/components/network/ConnectionStatusBanner';
@@ -77,6 +77,37 @@ export default function TabLayout() {
               <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
                 <PingButton />
               </View>
+            ),
+          }}
+        />
+        <Tabs.Screen
+          name="dialer"
+          options={{
+            title: 'Dialer',
+            tabBarIcon: ({ color, size }) => (
+              <Ionicons name="keypad" size={size} color={color} />
+            ),
+            tabBarButton: (props) => {
+              const { delayLongPress, ...rest } = props as any;
+              return (
+                <TouchableOpacity
+                  {...rest}
+                  delayLongPress={delayLongPress ?? undefined}
+                  onLongPress={() => {
+                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+                    router.push(toDialerRoute('voice'));
+                  }}
+                />
+              );
+            },
+          }}
+        />
+        <Tabs.Screen
+          name="calls"
+          options={{
+            title: 'Calls',
+            tabBarIcon: ({ color, size }) => (
+              <Ionicons name="call" size={size} color={color} />
             ),
           }}
         />

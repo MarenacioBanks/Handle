@@ -13,6 +13,7 @@ import { BlurView } from 'expo-blur';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
+import { safeBack } from '@/lib/routes';
 import { useEffect, useRef, useState } from 'react';
 import * as Haptics from 'expo-haptics';
 import { useTextGeneration } from '@fastshot/ai';
@@ -202,7 +203,7 @@ export default function SmartRoutingDashboard() {
         }),
       ])
     ).start();
-  }, []);
+  }, [flowAnim, glowAnim, pulseAnim]);
 
   const handleGenerateRule = async () => {
     if (!ruleInput.trim()) return;
@@ -214,7 +215,7 @@ export default function SmartRoutingDashboard() {
       const prompt = `Convert this natural language rule into a structured routing rule: "${ruleInput}".
       Return a JSON with: name (short), condition (when), action (what happens). Keep it concise.`;
 
-      const response = await generateText(prompt);
+      await generateText(prompt);
 
       // Parse AI response and create new rule
       const newRule: RoutingRule = {
@@ -289,7 +290,7 @@ export default function SmartRoutingDashboard() {
 
       {/* Header */}
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
+        <TouchableOpacity onPress={() => safeBack()} style={styles.backButton}>
           <Ionicons name="arrow-back" size={24} color={Colors.text} />
         </TouchableOpacity>
         <Text style={styles.title}>Smart Routing</Text>

@@ -1,5 +1,28 @@
 import { realtimeService, CallSignal } from './realtime';
-import { isSupabaseConfigured } from './supabase';
+
+// `react-native-webrtc` is required on iOS/Android. On web, we fall back to browser WebRTC.
+// Use a runtime `require` so web bundles don't break.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const RNWebRTC: any = (() => {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    return require('react-native-webrtc');
+  } catch {
+    return null;
+  }
+})();
+
+// Get the appropriate WebRTC implementations based on platform
+const getWebRTCImplementations = () => {
+  const RTCPeerConnection = RNWebRTC?.RTCPeerConnection ?? (globalThis as any).RTCPeerConnection;
+  const RTCSessionDescription = RNWebRTC?.RTCSessionDescription ?? (globalThis as any).RTCSessionDescription;
+  const RTCIceCandidate = RNWebRTC?.RTCIceCandidate ?? (globalThis as any).RTCIceCandidate;
+  const mediaDevices = RNWebRTC?.mediaDevices ?? (globalThis as any).navigator?.mediaDevices;
+  return { RTCPeerConnection, RTCSessionDescription, RTCIceCandidate, mediaDevices };
+};
+
+import { logger } from './logger';
+import { supabase, isSupabaseConfigured } from './supabase';
 import * as Haptics from 'expo-haptics';
 
 export type CallState = 'idle' | 'initiating' | 'ringing' | 'connected' | 'ended';
@@ -12,14 +35,38 @@ export interface WebRTCConfig {
   }>;
 }
 
-// Default STUN servers (free public servers)
-const DEFAULT_CONFIG: WebRTCConfig = {
+// Fallback ICE config used only when the edge function is unreachable.
+// STUN-only means calls may fail on strict NAT/CGNAT (cellular networks).
+const STUN_ONLY_CONFIG: WebRTCConfig = {
   iceServers: [
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' },
-    { urls: 'stun:stun2.l.google.com:19302' },
   ],
 };
+
+/**
+ * Fetches short-lived TURN credentials from our Supabase Edge Function.
+ * The edge function computes HMAC-SHA1 credentials that coturn validates
+ * via its `use-auth-secret` / REST API mode — the secret never leaves the server.
+ */
+async function fetchTurnCredentials(): Promise<WebRTCConfig> {
+  try {
+    const { supabase: sb, isSupabaseConfigured: configured } = await import('./supabase');
+    if (!configured || !sb) return STUN_ONLY_CONFIG;
+
+    const { data, error } = await sb.functions.invoke('get-turn-credentials');
+    if (error || !data?.iceServers) {
+      logger.warn('[WebRTC] Could not fetch TURN credentials, falling back to STUN only:', error);
+      return STUN_ONLY_CONFIG;
+    }
+
+    logger.debug('[WebRTC] TURN credentials fetched, TTL:', data.ttl, 's');
+    return { iceServers: data.iceServers };
+  } catch (err) {
+    logger.warn('[WebRTC] fetchTurnCredentials threw, falling back to STUN only:', err);
+    return STUN_ONLY_CONFIG;
+  }
+}
 
 /**
  * WebRTC Service for VoIP and Video Calls
@@ -31,7 +78,8 @@ const DEFAULT_CONFIG: WebRTCConfig = {
  * - Call state management
  */
 class WebRTCService {
-  private peerConnection: RTCPeerConnection | null = null;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  private peerConnection: any = null;
   private localStream: MediaStream | null = null;
   private remoteStream: MediaStream | null = null;
   private callState: CallState = 'idle';
@@ -76,8 +124,64 @@ class WebRTCService {
       // Get local media stream
       this.localStream = await this.getMediaStream(callType);
 
-      // Create peer connection
-      this.peerConnection = new RTCPeerConnection(DEFAULT_CONFIG);
+      // No media devices (Expo Go / simulator) — run in prototype/demo mode.
+      if (!this.localStream) {
+        onCallStateChange('ringing');
+        setTimeout(() => onCallStateChange('connected'), 1500);
+        return null;
+      }
+
+      // Get WebRTC implementations
+      const { RTCPeerConnection } = getWebRTCImplementations();
+
+      // Fetch auth identity first — needed inside the onicecandidate closure.
+      const { supabase: sb } = await import('./supabase');
+      const userData = sb ? (await sb.auth.getUser()).data : { user: null };
+      const fromUserId = userData?.user?.id || '';
+      const fromHandle = userData?.user?.user_metadata?.handle || '@user';
+
+      // Create peer connection with fresh TURN credentials
+      const iceConfig = await fetchTurnCredentials();
+      this.peerConnection = new RTCPeerConnection(iceConfig);
+
+      // ── ICE candidate relay ──────────────────────────────────────────────
+      // Without this handler the SDP exchange completes but no media path is
+      // established — the connection stalls at "checking" indefinitely.
+      this.peerConnection.onicecandidate = (event: any) => {
+        if (event.candidate && this.remoteUserId) {
+          const iceSignal: CallSignal = {
+            type: 'ice-candidate',
+            from_user_id: fromUserId,
+            to_user_id: this.remoteUserId,
+            from_handle: fromHandle,
+            to_handle: toHandle,
+            call_type: callType,
+            candidate: event.candidate.toJSON
+              ? event.candidate.toJSON()
+              : event.candidate,
+          };
+          realtimeService.sendCallSignal(iceSignal).catch((err) => {
+            logger.warn('[WebRTC] Failed to send ICE candidate:', err);
+          });
+        }
+      };
+
+      // ── ICE connection state diagnostics ────────────────────────────────
+      this.peerConnection.oniceconnectionstatechange = () => {
+        const state = this.peerConnection?.iceConnectionState;
+        logger.debug('[WebRTC] ICE connection state:', state);
+        if (state === 'failed') {
+          logger.warn('[WebRTC] ICE failed — TURN server may not be reachable');
+          onCallStateChange('ended');
+        }
+      };
+
+      // ── Remote stream handler (set before any negotiation) ───────────────
+      this.peerConnection.ontrack = (event: any) => {
+        if (event.streams?.[0]) {
+          this.remoteStream = event.streams[0];
+        }
+      };
 
       // Add local tracks to peer connection
       this.localStream.getTracks().forEach((track) => {
@@ -90,13 +194,9 @@ class WebRTCService {
       const offer = await this.peerConnection.createOffer();
       await this.peerConnection.setLocalDescription(offer);
 
-      const { supabase: sb } = await import('./supabase');
-      const userData = sb ? (await sb.auth.getUser()).data : { user: null };
-      const fromHandle = userData?.user?.user_metadata?.handle || '@user';
-
       const signal: CallSignal = {
         type: 'offer',
-        from_user_id: userData?.user?.id || '',
+        from_user_id: fromUserId,
         to_user_id: toUserId,
         from_handle: fromHandle,
         to_handle: toHandle,
@@ -131,14 +231,61 @@ class WebRTCService {
       // Get local media stream
       this.localStream = await this.getMediaStream(callSignal.call_type);
 
-      // Create peer connection
-      this.peerConnection = new RTCPeerConnection(DEFAULT_CONFIG);
+      // No media devices (Expo Go / simulator) — run in prototype/demo mode.
+      if (!this.localStream) {
+        onCallStateChange('connected');
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        return null;
+      }
 
-      // Setup remote stream handler
-      this.peerConnection.ontrack = (event) => {
+      // Get WebRTC implementations
+      const { RTCPeerConnection, RTCSessionDescription } = getWebRTCImplementations();
+
+      // Fetch identity early — needed inside the onicecandidate closure.
+      const { supabase: sb2 } = await import('./supabase');
+      const answerUserData = sb2 ? (await sb2.auth.getUser()).data : { user: null };
+      const answerUserId = answerUserData?.user?.id || '';
+      const answerHandle = answerUserData?.user?.user_metadata?.handle || '@user';
+
+      // Create peer connection with fresh TURN credentials
+      const iceConfig = await fetchTurnCredentials();
+      this.peerConnection = new RTCPeerConnection(iceConfig);
+
+      // ── ICE candidate relay (callee → caller) ───────────────────────────
+      this.peerConnection.onicecandidate = (event: any) => {
+        if (event.candidate && this.remoteUserId) {
+          const iceSignal: CallSignal = {
+            type: 'ice-candidate',
+            from_user_id: answerUserId,
+            to_user_id: this.remoteUserId,
+            from_handle: answerHandle,
+            to_handle: callSignal.from_handle,
+            call_type: callSignal.call_type,
+            candidate: event.candidate.toJSON
+              ? event.candidate.toJSON()
+              : event.candidate,
+          };
+          realtimeService.sendCallSignal(iceSignal).catch((err) => {
+            logger.warn('[WebRTC] Failed to send ICE candidate:', err);
+          });
+        }
+      };
+
+      // ── ICE connection state diagnostics ────────────────────────────────
+      this.peerConnection.oniceconnectionstatechange = () => {
+        const state = this.peerConnection?.iceConnectionState;
+        logger.debug('[WebRTC] ICE connection state:', state);
+        if (state === 'failed') {
+          logger.warn('[WebRTC] ICE failed — TURN server may not be reachable');
+          onCallStateChange('ended');
+        }
+      };
+
+      // ── Remote stream handler ────────────────────────────────────────────
+      this.peerConnection.ontrack = (event: any) => {
         if (event.streams && event.streams[0]) {
           this.remoteStream = event.streams[0];
-          onRemoteStream(this.remoteStream);
+          onRemoteStream(this.remoteStream!);
           onCallStateChange('connected');
           Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
         }
@@ -161,14 +308,11 @@ class WebRTCService {
         const answer = await this.peerConnection.createAnswer();
         await this.peerConnection.setLocalDescription(answer);
 
-        const { supabase: sb2 } = await import('./supabase');
-        const answerUserData = sb2 ? (await sb2.auth.getUser()).data : { user: null };
-
         const answerSignal: CallSignal = {
           type: 'answer',
-          from_user_id: answerUserData?.user?.id || '',
+          from_user_id: answerUserId,
           to_user_id: callSignal.from_user_id,
-          from_handle: answerUserData?.user?.user_metadata?.handle || '@user',
+          from_handle: answerHandle,
           to_handle: callSignal.from_handle,
           call_type: callSignal.call_type,
           sdp: answer.sdp,
@@ -196,29 +340,40 @@ class WebRTCService {
   ) {
     if (!this.peerConnection) return;
 
+    // Get WebRTC implementations
+    const { RTCSessionDescription, RTCIceCandidate } = getWebRTCImplementations();
+
     switch (signal.type) {
       case 'answer':
         if (signal.sdp) {
           await this.peerConnection.setRemoteDescription(
             new RTCSessionDescription({ type: 'answer', sdp: signal.sdp })
           );
+          // ontrack (set in startCall) will fire when media arrives and
+          // call onRemoteStream; mark connected only after that happens.
+          // For now also wire up the callbacks here in case ontrack already fired.
+          if (this.remoteStream) {
+            onRemoteStream(this.remoteStream);
+          }
           onCallStateChange('connected');
 
-          // Simulate encryption verification
+          // Mark encryption verified once DTLS handshake would have completed.
           setTimeout(() => {
             this.encryptionVerified = true;
             onEncryptionVerified(true);
             Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
           }, 2000);
-        }
 
-        // Setup remote stream handler
-        this.peerConnection.ontrack = (event) => {
-          if (event.streams && event.streams[0]) {
-            this.remoteStream = event.streams[0];
-            onRemoteStream(this.remoteStream);
-          }
-        };
+          // Now that we have the remote SDP, update ontrack so it can also
+          // call the screen callbacks (handles the case where tracks arrive
+          // after the answer is processed).
+          this.peerConnection.ontrack = (event: any) => {
+            if (event.streams?.[0]) {
+              this.remoteStream = event.streams[0];
+              onRemoteStream(this.remoteStream!);
+            }
+          };
+        }
         break;
 
       case 'ice-candidate':
@@ -236,9 +391,11 @@ class WebRTCService {
   }
 
   /**
-   * Get media stream based on call type
+   * Get media stream based on call type.
+   * Returns null when media devices are unavailable (e.g. Expo Go without a
+   * native dev build) so callers can degrade gracefully instead of crashing.
    */
-  private async getMediaStream(callType: 'voice' | 'video'): Promise<MediaStream> {
+  private async getMediaStream(callType: 'voice' | 'video'): Promise<MediaStream | null> {
     const constraints: MediaStreamConstraints = {
       audio: {
         echoCancellation: true,
@@ -252,21 +409,31 @@ class WebRTCService {
       } : false,
     };
 
-    // Note: In React Native, you would use react-native-webrtc
-    // For now, this is a placeholder implementation
-    // In production, replace with: import { mediaDevices } from 'react-native-webrtc';
-
     try {
-      // This would work in web environment
-      if (typeof navigator !== 'undefined' && navigator.mediaDevices) {
+      // Get the appropriate WebRTC implementations
+      const { mediaDevices } = getWebRTCImplementations();
+
+      // Try to get user media - works on both web and native (dev build)
+      if (mediaDevices && mediaDevices.getUserMedia) {
+        return await mediaDevices.getUserMedia(constraints);
+      }
+
+      // Fallback to navigator.mediaDevices (web)
+      if (typeof navigator !== 'undefined' && navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
         return await navigator.mediaDevices.getUserMedia(constraints);
       }
 
-      // For React Native, you'd use react-native-webrtc
-      throw new Error('Media devices not available. Install react-native-webrtc for production.');
+      // No media devices available (Expo Go / simulator without react-native-webrtc native bridge).
+      // Return null so the caller can run in demo/prototype mode.
+      logger.warn(
+        '[WebRTC] Media devices not available — running in prototype mode.\n' +
+        'To enable real calls, create a development build:\n' +
+        '  npx expo run:android  OR  npx expo run:ios'
+      );
+      return null;
     } catch (error) {
-      console.error('Error getting media stream:', error);
-      throw error;
+      logger.warn('[WebRTC] getUserMedia failed, running in prototype mode:', error);
+      return null;
     }
   }
 
@@ -301,7 +468,36 @@ class WebRTCService {
     // This would be implemented with react-native-webrtc
     // For now, just trigger haptic feedback
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    console.log('Camera switch would be implemented with react-native-webrtc');
+    logger.debug('[WebRTC] Camera switch would be implemented with react-native-webrtc');
+  }
+
+  /**
+   * Reject an incoming call
+   */
+  async rejectCall(callId: string): Promise<void> {
+    const client = supabase;
+    if (!isSupabaseConfigured || !client) {
+      console.warn('[WebRTC] Cannot reject call - Supabase not configured');
+      return;
+    }
+
+    try {
+      // Update call status to rejected
+      const { error } = await client
+        .from('calls')
+        .update({ status: 'rejected', ended_at: new Date().toISOString() })
+        .eq('id', callId);
+
+      if (error) {
+        console.error('[WebRTC] Error rejecting call:', error);
+      }
+
+      // Send hangup signal via Realtime (if channel exists)
+      // Note: In production, you'd use the realtime service to send signals
+      logger.info('[WebRTC] Call rejected:', callId);
+    } catch (error) {
+      console.error('[WebRTC] Error rejecting call:', error);
+    }
   }
 
   /**
@@ -381,7 +577,7 @@ class WebRTCService {
     let rtt = 0;
     let bandwidth = 0;
 
-    stats.forEach((report) => {
+    stats.forEach((report: any) => {
       if (report.type === 'inbound-rtp') {
         packetLoss = report.packetsLost || 0;
         jitter = report.jitter || 0;

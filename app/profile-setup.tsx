@@ -11,20 +11,68 @@ import { Ionicons } from '@expo/vector-icons';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
+import { safeBack } from '@/lib/routes';
 import { useState } from 'react';
 import * as Haptics from 'expo-haptics';
+import { HandleInput } from '@/components/HandleInput';
+import { useUser } from '@/hooks/useUser';
+import { handleRegistry } from '@/lib/handle-registry';
+import { supabase } from '@/lib/supabase';
 
 export default function ProfileSetup() {
   const insets = useSafeAreaInsets();
+  const { user } = useUser();
   const [handle, setHandle] = useState('');
   const [name, setName] = useState('');
   const [bio, setBio] = useState('');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
+  const [isHandleValid, setIsHandleValid] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
 
-  const saveProfile = () => {
-    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    router.back();
+  const saveProfile = async () => {
+    if (!user || !isHandleValid || !name.trim()) {
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+      return;
+    }
+
+    setIsSaving(true);
+    try {
+      // Register handle
+      const handleResult = await handleRegistry.registerHandle(user.id, handle);
+      if (!handleResult.success) {
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+        alert(handleResult.error || 'Failed to register handle');
+        return;
+      }
+
+      // Update profile
+      if (supabase) {
+        const { error } = await supabase
+          .from('users')
+          .update({
+            full_name: name.trim(),
+            bio: bio.trim() || null,
+            email: email.trim() || null,
+            phone: phone.trim() || null,
+          })
+          .eq('id', user.id);
+
+        if (error) {
+          console.error('Error updating profile:', error);
+          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+          return;
+        }
+      }
+
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      safeBack();
+    } catch (error) {
+      console.error('Error saving profile:', error);
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   return (
@@ -33,12 +81,14 @@ export default function ProfileSetup() {
 
       {/* Header */}
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()}>
+        <TouchableOpacity onPress={() => safeBack()}>
           <Ionicons name="close" size={28} color={Colors.text} />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>Profile Setup</Text>
-        <TouchableOpacity onPress={saveProfile}>
-          <Text style={styles.saveButton}>Save</Text>
+        <TouchableOpacity onPress={saveProfile} disabled={isSaving || !isHandleValid || !name.trim()}>
+          <Text style={[styles.saveButton, (isSaving || !isHandleValid || !name.trim()) && styles.saveButtonDisabled]}>
+            {isSaving ? 'Saving...' : 'Save'}
+          </Text>
         </TouchableOpacity>
       </View>
 
@@ -61,20 +111,12 @@ export default function ProfileSetup() {
           <Text style={styles.label}>
             Handle <Text style={styles.required}>*</Text>
           </Text>
-          <View style={styles.handleInput}>
-            <Text style={styles.handlePrefix}>@</Text>
-            <TextInput
-              style={styles.input}
-              placeholder="YourHandle"
-              placeholderTextColor={Colors.textMuted}
-              value={handle}
-              onChangeText={setHandle}
-              autoCapitalize="none"
-            />
-          </View>
-          <Text style={styles.hint}>
-            Your unique identifier. Choose wisely - this is how others will find you!
-          </Text>
+          <HandleInput
+            value={handle}
+            onChangeText={setHandle}
+            onValidationChange={setIsHandleValid}
+            autoFocus={false}
+          />
         </View>
 
         {/* Name */}
@@ -195,6 +237,10 @@ const styles = StyleSheet.create({
     ...Typography.body,
     color: Colors.primary,
     fontWeight: '700',
+  },
+  saveButtonDisabled: {
+    color: Colors.textMuted,
+    opacity: 0.5,
   },
   content: {
     flex: 1,

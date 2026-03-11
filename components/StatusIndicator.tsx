@@ -1,5 +1,5 @@
 import { View, Text, StyleSheet, Animated } from 'react-native';
-import { Colors, Spacing, Typography, BorderRadius } from '@/constants/theme';
+import { Colors, Spacing, Typography } from '@/constants/theme';
 import { useEffect, useRef } from 'react';
 
 interface StatusIndicatorProps {
@@ -34,7 +34,7 @@ export function StatusIndicator({
         ])
       ).start();
     }
-  }, [status]);
+  }, [pulseAnim, status]);
 
   const sizeMap = {
     small: 8,

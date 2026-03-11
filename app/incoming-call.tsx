@@ -12,10 +12,15 @@ import { BlurView } from 'expo-blur';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router, useLocalSearchParams } from 'expo-router';
+import { safeBack } from '@/lib/routes';
 import { useState, useRef, useEffect } from 'react';
 import * as Haptics from 'expo-haptics';
+import { webrtcService, CallState } from '@/lib/webrtc';
+import { useUser } from '@/hooks/useUser';
+import { useUserProfile } from '@/hooks/useUserProfile';
+import { useSIPClient } from '@/hooks/useSIPClient';
 
-const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
+const { height: SCREEN_HEIGHT } = Dimensions.get('window');
 
 interface CallerInfo {
   handle: string;
@@ -26,15 +31,43 @@ interface CallerInfo {
 
 export default function IncomingCallScreen() {
   const insets = useSafeAreaInsets();
-  const params = useLocalSearchParams();
+  const params = useLocalSearchParams<{
+    callerId?: string;
+    callType?: 'voice' | 'video';
+    callId?: string;
+    handle?: string;
+    name?: string;
+    type?: 'voice' | 'video';
+  }>();
+
+  const { user } = useUser();
+  const { profile: callerProfile } = useUserProfile(params.callerId || '');
+  
+  // SIP Client Integration
+  const {
+    incomingCall,
+    answerCall: sipAnswerCall,
+    rejectCall: sipRejectCall,
+  } = useSIPClient();
 
   const callerInfo: CallerInfo = {
-    handle: (params.handle as string) || '@SarahJ',
-    name: (params.name as string) || 'Sarah Johnson',
-    callType: (params.type as 'voice' | 'video') || 'video',
+    handle: params.handle || incomingCall?.callerInfo || `@${callerProfile?.handle || 'user'}`,
+    name: params.name || callerProfile?.full_name || incomingCall?.callerInfo || 'Unknown Caller',
+    callType: (params.type || params.callType || 'voice') as 'voice' | 'video',
   };
 
   const [isRinging, setIsRinging] = useState(true);
+  const [callState] = useState<CallState>('ringing');
+  void callState;
+  const [isSIPCall, setIsSIPCall] = useState(false);
+  
+  // Detect if this is a SIP incoming call
+  useEffect(() => {
+    if (incomingCall) {
+      setIsSIPCall(true);
+      setIsRinging(true);
+    }
+  }, [incomingCall]);
 
   // Animation refs
   const pulseAnim1 = useRef(new Animated.Value(1)).current;
@@ -146,23 +179,70 @@ export default function IncomingCallScreen() {
         }),
       ])
     ).start();
-  }, []);
+  }, [avatarBounce, glowAnim, pulseAnim1, pulseAnim2, pulseAnim3, slideAnim]);
 
-  const handleAccept = () => {
-    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+  const handleAccept = async () => {
+    await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     setIsRinging(false);
 
-    if (callerInfo.callType === 'video') {
-      router.replace('/video-call/incoming');
+    if (isSIPCall) {
+      // Answer SIP call
+      try {
+        const hasVideo = callerInfo.callType === 'video';
+        await sipAnswerCall(hasVideo);
+        
+        // Navigate to appropriate call screen
+        // Note: For SIP calls, we use a generic ID since the SIP hook manages the call
+        if (hasVideo) {
+          router.replace('/video-call/sip-active');
+        } else {
+          router.replace('/voice-call/sip-active');
+        }
+      } catch (error) {
+        console.error('[IncomingCall] Failed to answer SIP call:', error);
+        setTimeout(() => {
+          safeBack();
+        }, 1000);
+      }
     } else {
-      router.replace('/voice-call/incoming');
+      // Answer WebRTC call
+      if (!user || !params.callerId) return;
+
+      // Navigate to appropriate call screen
+      // The call screen will handle answering the call via WebRTC
+      if (callerInfo.callType === 'video') {
+        router.replace(`/video-call/${params.callerId}`);
+      } else {
+        router.replace(`/voice-call/${params.callerId}`);
+      }
     }
   };
 
-  const handleDecline = () => {
-    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+  const handleDecline = async () => {
+    await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
     setIsRinging(false);
-    router.back();
+
+    if (isSIPCall) {
+      // Reject SIP call
+      try {
+        await sipRejectCall();
+      } catch (error) {
+        console.error('[IncomingCall] Failed to reject SIP call:', error);
+      }
+    } else {
+      // Reject WebRTC call
+      try {
+        if (params.callId) {
+          await webrtcService.rejectCall(params.callId);
+        }
+      } catch (error) {
+        console.error('Error rejecting call:', error);
+      }
+    }
+    
+    setTimeout(() => {
+      safeBack();
+    }, 500);
   };
 
   const opacity1 = pulseAnim1.interpolate({

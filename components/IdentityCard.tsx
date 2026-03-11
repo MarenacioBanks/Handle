@@ -50,7 +50,7 @@ export function IdentityCard({
         }),
       ])
     ).start();
-  }, []);
+  }, [shimmerAnim]);
 
   const shimmerTranslate = shimmerAnim.interpolate({
     inputRange: [0, 1],

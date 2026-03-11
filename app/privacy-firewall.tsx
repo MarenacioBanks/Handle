@@ -13,6 +13,7 @@ import { BlurView } from 'expo-blur';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
+import { safeBack } from '@/lib/routes';
 import { useEffect, useRef, useState } from 'react';
 import * as Haptics from 'expo-haptics';
 import Slider from '@react-native-community/slider';
@@ -131,7 +132,7 @@ export default function PrivacyFirewall() {
         useNativeDriver: true,
       })
     ).start();
-  }, []);
+  }, [ghostPulseAnim, glowAnim, shieldRotateAnim]);
 
   const getPrivacyLevelInfo = (level: PrivacyLevel) => {
     switch (level) {
@@ -223,7 +224,7 @@ export default function PrivacyFirewall() {
 
       {/* Header */}
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
+        <TouchableOpacity onPress={() => safeBack()} style={styles.backButton}>
           <Ionicons name="arrow-back" size={24} color={Colors.text} />
         </TouchableOpacity>
         <Text style={styles.title}>Privacy Firewall</Text>
