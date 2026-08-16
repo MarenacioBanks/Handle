@@ -14,9 +14,13 @@ export type HandleCapabilities = {
 export type HandleEndpoints = {
   /** Internal Handle user id */
   userId: string;
-  /** Supabase Realtime channel used for WebRTC call signaling (current implementation) */
+  /** SIP URI for voice/video calls (e.g. sip:john@handle.app) */
+  sipUri?: string;
+  /** Email alias for this handle (e.g. john@handle.app) */
+  emailAlias?: string;
+  /** Supabase Realtime channel used for WebRTC call signaling */
   webrtcCallChannel?: string;
-  /** Supabase Realtime channel used for message inserts (current implementation) */
+  /** Supabase Realtime channel used for message inserts */
   messagingTable?: 'messages';
 };
 
@@ -29,6 +33,8 @@ export type ResolvedHandle = {
     full_name: string;
     avatar_url: string | null;
     verified: boolean;
+    sip_uri?: string | null;
+    email_alias?: string | null;
   };
   presence: PresenceState | null;
   capabilities: HandleCapabilities;
@@ -67,7 +73,7 @@ export async function resolveHandle(
     voice: isSupabaseConfigured,
     video: isSupabaseConfigured,
     presence: isSupabaseConfigured,
-    email: Boolean(user),
+    email: Boolean(user.email_alias),
   };
 
   const resolvedPresence: PresenceState | null = (() => {
@@ -85,6 +91,8 @@ export async function resolveHandle(
 
   const endpoints: HandleEndpoints = {
     userId: user.id,
+    sipUri: user.sip_uri ?? undefined,
+    emailAlias: user.email_alias ?? undefined,
     webrtcCallChannel: isSupabaseConfigured ? `calls:${user.id}` : undefined,
     messagingTable: isSupabaseConfigured ? 'messages' : undefined,
   };

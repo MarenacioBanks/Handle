@@ -12,10 +12,10 @@ import { toDialerRoute } from '@/lib/routes';
 import { useMemo, useState } from 'react';
 import { Colors, Spacing, Typography, BorderRadius } from '@/constants/theme';
 import {
-  useSipCallRecords,
-  SipCallRecord,
-  SipCallRecordsFilter,
-} from '@/hooks/useSipCallRecords';
+  useCallRecords,
+  CallRecordsFilter,
+} from '@/hooks/useCallRecords';
+import type { CallRecord } from '@/lib/call-logger';
 import { Ionicons } from '@expo/vector-icons';
 
 function formatWhen(iso: string | null) {
@@ -31,18 +31,41 @@ function formatDuration(seconds: number | null) {
   return `${m}:${String(s).padStart(2, '0')}`;
 }
 
-function CallRow({ item }: { item: SipCallRecord }) {
+type UserInfo = { id: string; handle: string; full_name: string; avatar_url: string | null };
+
+function CallRow({
+  item,
+  currentUserId,
+  userMap,
+}: {
+  item: CallRecord;
+  currentUserId: string | null;
+  userMap: Map<string, UserInfo>;
+}) {
+  // Determine direction based on whether the current user is the caller or callee.
+  const isOutbound = item.caller_id === currentUserId;
+  const otherUserId = isOutbound ? item.callee_id : item.caller_id;
+  const otherUser = userMap.get(otherUserId);
+  const displayName = otherUser
+    ? otherUser.full_name || `@${otherUser.handle}`
+    : otherUserId.substring(0, 8) + '…';
+  const handleLabel = otherUser ? `@${otherUser.handle}` : '';
+
   const onQuickCall = (e: GestureResponderEvent) => {
     e.stopPropagation?.();
     router.push({
       pathname: '/voice-call/[id]',
-      params: { id: item.remote_uri },
+      params: { id: otherUserId },
     });
   };
+
   const iconName = useMemo(() => {
-    if (item.direction === 'inbound') return item.status === 'missed' ? 'call' : 'call-outline';
-    return 'arrow-up-circle-outline';
-  }, [item.direction, item.status]);
+    if (item.status === 'missed') return 'call';
+    if (isOutbound) return 'arrow-up-circle-outline';
+    return 'call-outline';
+  }, [isOutbound, item.status]);
+
+  const iconColor = item.status === 'missed' ? Colors.error : Colors.primary;
 
   return (
     <TouchableOpacity
@@ -56,17 +79,20 @@ function CallRow({ item }: { item: SipCallRecord }) {
       activeOpacity={0.8}
     >
       <View style={styles.rowIcon}>
-        <Ionicons name={iconName as any} size={22} color={Colors.primary} />
+        <Ionicons name={iconName as any} size={22} color={iconColor} />
       </View>
       <View style={styles.rowBody}>
-        <Text style={styles.rowTitle} numberOfLines={1}>
-          {item.remote_uri}
+        <Text
+          style={[styles.rowTitle, item.status === 'missed' && { color: Colors.error }]}
+          numberOfLines={1}
+        >
+          {displayName}
         </Text>
         <Text style={styles.rowMeta} numberOfLines={1}>
-          {item.status} • {item.call_type} • {formatWhen(item.started_at)}
+          {handleLabel ? `${handleLabel} • ` : ''}{isOutbound ? 'Outgoing' : 'Incoming'} • {item.call_type} • {formatWhen(item.started_at)}
         </Text>
       </View>
-      <Text style={styles.rowDuration}>{formatDuration(item.duration_seconds)}</Text>
+      <Text style={styles.rowDuration}>{formatDuration(item.duration)}</Text>
       <TouchableOpacity
         style={styles.quickCallBtn}
         onPress={onQuickCall}
@@ -81,7 +107,7 @@ function CallRow({ item }: { item: SipCallRecord }) {
 export default function CallsTab() {
   const [filterKey, setFilterKey] = useState<'all' | 'missed' | 'in' | 'out'>('all');
 
-  const filter: SipCallRecordsFilter | undefined = useMemo(() => {
+  const filter: CallRecordsFilter | undefined = useMemo(() => {
     switch (filterKey) {
       case 'missed':
         return { status: 'missed' };
@@ -94,13 +120,16 @@ export default function CallsTab() {
     }
   }, [filterKey]);
 
-  const { items, status, error, hasMore, refresh, loadMore, isCloudEnabled } = useSipCallRecords({ pageSize: 25, filter });
+  const { items, userId, userMap, status, error, hasMore, refresh, loadMore, isCloudEnabled } = useCallRecords({ pageSize: 25, filter });
 
   return (
     <View style={styles.container}>
       <View style={styles.header}>
         <Text style={styles.title}>Calls</Text>
         <View style={{ flexDirection: 'row', gap: Spacing.sm }}>
+          <TouchableOpacity onPress={() => router.push('/call-analytics')} style={styles.headerBtn}>
+            <Ionicons name="bar-chart" size={20} color={Colors.text} />
+          </TouchableOpacity>
           <TouchableOpacity onPress={() => router.push(toDialerRoute())} style={styles.headerBtn}>
             <Ionicons name="keypad" size={20} color={Colors.text} />
           </TouchableOpacity>
@@ -151,7 +180,7 @@ export default function CallsTab() {
         <FlatList
           data={items}
           keyExtractor={(it) => it.id}
-          renderItem={({ item }) => <CallRow item={item} />}
+          renderItem={({ item }) => <CallRow item={item} currentUserId={userId} userMap={userMap} />}
           contentContainerStyle={items.length ? undefined : styles.emptyList}
           refreshControl={<RefreshControl refreshing={status === 'loading'} onRefresh={refresh} />}
           onEndReachedThreshold={0.3}
@@ -161,7 +190,7 @@ export default function CallsTab() {
           ListEmptyComponent={
             <View style={styles.empty}>
               <Text style={styles.emptyTitle}>No calls yet</Text>
-              <Text style={styles.emptyText}>Your SIP call history will appear here.</Text>
+              <Text style={styles.emptyText}>Your call history will appear here.</Text>
             </View>
           }
         />

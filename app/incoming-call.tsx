@@ -6,6 +6,7 @@ import {
   Animated,
   Dimensions,
 } from 'react-native';
+import { Image } from 'expo-image';
 import { Colors, Spacing, Typography, BorderRadius } from '@/constants/theme';
 import { Ionicons } from '@expo/vector-icons';
 import { BlurView } from 'expo-blur';
@@ -41,7 +42,7 @@ export default function IncomingCallScreen() {
   }>();
 
   const { user } = useUser();
-  const { profile: callerProfile } = useUserProfile(params.callerId || '');
+  const { profile: callerProfile, isLoading: isProfileLoading } = useUserProfile(params.callerId || '');
   
   // SIP Client Integration
   const {
@@ -50,9 +51,20 @@ export default function IncomingCallScreen() {
     rejectCall: sipRejectCall,
   } = useSIPClient();
 
+  // Resolve caller display info — prefer DB profile, then route params, then SIP info.
+  const callerHandle = callerProfile?.handle
+    ? `@${callerProfile.handle}`
+    : params.handle || incomingCall?.callerInfo || (isProfileLoading ? '' : '@unknown');
+
+  const callerName = callerProfile?.full_name
+    || params.name
+    || incomingCall?.callerInfo
+    || (isProfileLoading ? 'Resolving…' : 'Unknown Caller');
+
   const callerInfo: CallerInfo = {
-    handle: params.handle || incomingCall?.callerInfo || `@${callerProfile?.handle || 'user'}`,
-    name: params.name || callerProfile?.full_name || incomingCall?.callerInfo || 'Unknown Caller',
+    handle: callerHandle,
+    name: callerName,
+    avatar: callerProfile?.avatar_url ?? undefined,
     callType: (params.type || params.callType || 'voice') as 'voice' | 'video',
   };
 
@@ -232,11 +244,13 @@ export default function IncomingCallScreen() {
     } else {
       // Reject WebRTC call
       try {
-        if (params.callId) {
-          await webrtcService.rejectCall(params.callId);
+        if (params.callerId) {
+          await webrtcService.rejectCall(params.callerId, callerInfo.handle, callerInfo.callType);
         }
       } catch (error) {
         console.error('Error rejecting call:', error);
+      } finally {
+        webrtcService.clearPendingOffer();
       }
     }
     
@@ -326,7 +340,24 @@ export default function IncomingCallScreen() {
               style={[styles.avatarGlow, { opacity: glowAnim }]}
             />
             <View style={styles.avatar}>
-              <Ionicons name="person" size={64} color={Colors.primary} />
+              {callerInfo.avatar ? (
+                <Image
+                  source={{ uri: callerInfo.avatar }}
+                  style={styles.avatarImage}
+                  contentFit="cover"
+                  transition={300}
+                />
+              ) : callerInfo.name && callerInfo.name !== 'Resolving…' && callerInfo.name !== 'Unknown Caller' ? (
+                <Text style={styles.avatarInitials}>
+                  {callerInfo.name
+                    .split(' ')
+                    .slice(0, 2)
+                    .map((w) => w[0]?.toUpperCase())
+                    .join('')}
+                </Text>
+              ) : (
+                <Ionicons name="person" size={64} color={Colors.primary} />
+              )}
             </View>
           </Animated.View>
 
@@ -484,6 +515,18 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     borderWidth: 3,
     borderColor: Colors.primary,
+    overflow: 'hidden',
+  },
+  avatarImage: {
+    width: '100%',
+    height: '100%',
+    borderRadius: 80,
+  },
+  avatarInitials: {
+    fontSize: 56,
+    fontWeight: '700',
+    color: Colors.primary,
+    letterSpacing: 2,
   },
   callerName: {
     ...Typography.h1,

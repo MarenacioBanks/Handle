@@ -133,17 +133,6 @@ BEGIN
 END;
 $$;
 
--- Alternate parameter name overload
-CREATE OR REPLACE FUNCTION public.is_handle_available(handle TEXT)
-RETURNS BOOLEAN
-LANGUAGE sql
-STABLE
-SECURITY DEFINER
-SET search_path = public
-AS $$
-  SELECT public.is_handle_available(check_handle := handle);
-$$;
-
 -- jsonb wrapper overload
 CREATE OR REPLACE FUNCTION public.is_handle_available(args jsonb)
 RETURNS BOOLEAN

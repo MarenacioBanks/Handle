@@ -1,7 +1,3 @@
-
-c:/Users/ether/Downloads/HandleV5/supabase/migrations/20260310000003_standalone_fix.sql
-</absolute_path>
-<parameter name="content">
 -- ============================================================================
 -- STANDALONE FIX: Users table + is_handle_available function
 -- Run this FIRST before any other migrations

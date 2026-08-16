@@ -33,7 +33,7 @@ export interface PresenceState {
 }
 
 export interface CallSignal {
-  type: 'offer' | 'answer' | 'ice-candidate' | 'hangup';
+  type: 'offer' | 'answer' | 'ice-candidate' | 'hangup' | 'reject' | 'busy' | 'missed';
   from_user_id: string;
   to_user_id: string;
   from_handle: string;
@@ -41,6 +41,7 @@ export interface CallSignal {
   call_type: 'voice' | 'video';
   sdp?: string;
   candidate?: any;
+  reason?: string;
 }
 
 class RealtimeService {
@@ -48,6 +49,16 @@ class RealtimeService {
   private presenceChannel: RealtimeChannel | null = null;
   private callChannel: RealtimeChannel | null = null;
   private currentUserId: string | null = null;
+
+  /**
+   * All registered call-signal handlers.  `initializeCallSignaling` appends to
+   * this list instead of replacing the single callback — that way the global
+   * incoming-call listener survives when a call-screen also calls initialize().
+   */
+  private _callSignalHandlers: Array<(signal: CallSignal) => void> = [];
+
+  /** Typing channels keyed by conversationId for reuse. */
+  private _typingChannels: Map<string, RealtimeChannel> = new Map();
 
   /** Last known presence snapshot keyed by user id */
   private lastPresenceStates: Record<string, PresenceState> = {};
@@ -308,12 +319,19 @@ class RealtimeService {
   }
 
   /**
-   * Initialize call signaling
+   * Initialize call signaling.
+   *
+   * Multiple callers (root incoming-call listener + per-call-screen) may call
+   * this.  We keep a **single** Supabase Broadcast channel (`'calls'`) alive
+   * and fan-out incoming signals to every registered handler.
+   *
+   * Returns a disposer function that removes just the handler added by this
+   * call — the underlying channel stays open for the remaining handlers.
    */
   async initializeCallSignaling(
     userId: string,
     onSignal: (signal: CallSignal) => void
-  ) {
+  ): Promise<(() => void) | null> {
     if (!isSupabaseConfigured || !supabase) {
       console.warn('[Realtime] Call signaling unavailable — Supabase not configured');
       return null;
@@ -321,32 +339,60 @@ class RealtimeService {
 
     this.currentUserId = userId;
 
-    // IMPORTANT: Broadcast events are only delivered to subscribers of the *same* channel name.
-    // Using `calls:${userId}` means the callee never receives offers because they are subscribed
-    // to a different channel. Use a shared channel and filter by `to_user_id`.
-    //
-    // Security note: broadcast payloads are visible to all subscribers on the channel.
-    // For production, consider per-call channels with channel authorization.
+    // Register the handler
+    this._callSignalHandlers.push(onSignal);
+
+    // If the broadcast channel already exists, nothing more to do — the new
+    // handler will be called by the existing `.on('broadcast', ...)` listener.
+    if (this.callChannel) {
+      return () => {
+        this._callSignalHandlers = this._callSignalHandlers.filter((h) => h !== onSignal);
+      };
+    }
+
+    // First caller — create the shared channel.
+    // IMPORTANT: Broadcast events are only delivered to subscribers of the
+    // *same* channel name.  We use `'calls'` and filter by `to_user_id`.
     this.callChannel = supabase
       .channel('calls')
       .on('broadcast', { event: 'call-signal' }, ({ payload }) => {
         const signal = payload as CallSignal;
         if (signal?.to_user_id === userId) {
-          onSignal(signal);
+          // Fan-out to all registered handlers
+          for (const handler of this._callSignalHandlers) {
+            try {
+              handler(signal);
+            } catch (err) {
+              logger.warn('[Realtime] Call signal handler threw:', err);
+            }
+          }
           Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
         }
       })
       .subscribe();
 
-    return this.callChannel;
+    return () => {
+      this._callSignalHandlers = this._callSignalHandlers.filter((h) => h !== onSignal);
+    };
   }
 
   /**
-   * Send call signal (WebRTC signaling)
+   * Send call signal (WebRTC signaling).
+   *
+   * Lazily ensures the broadcast channel exists so callers like `rejectCall()`
+   * don't crash if they fire before any call screen has mounted.
    */
   async sendCallSignal(signal: CallSignal) {
+    if (!isSupabaseConfigured || !supabase) {
+      logger.warn('[Realtime] Cannot send call signal — Supabase not configured');
+      return;
+    }
+
+    // Lazily create the channel if it doesn't exist yet.
     if (!this.callChannel) {
-      throw new Error('Call channel not initialized');
+      this.callChannel = supabase
+        .channel('calls')
+        .subscribe();
     }
 
     await this.callChannel.send({
@@ -362,6 +408,7 @@ class RealtimeService {
   async cleanup() {
     if (!supabase) {
       this.currentUserId = null;
+      this._callSignalHandlers = [];
       return;
     }
 
@@ -380,11 +427,21 @@ class RealtimeService {
       this.callChannel = null;
     }
 
+    // Clean up typing channels
+    for (const [, channel] of this._typingChannels) {
+      await supabase.removeChannel(channel);
+    }
+    this._typingChannels.clear();
+
+    this._callSignalHandlers = [];
     this.currentUserId = null;
   }
 
   /**
-   * Subscribe to typing indicators
+   * Subscribe to typing indicators.
+   *
+   * Re-uses an existing channel for the same conversationId so that
+   * `sendTypingStatus` and the subscription share the same instance.
    */
   async subscribeToTyping(
     conversationId: string,
@@ -392,7 +449,14 @@ class RealtimeService {
   ) {
     if (!supabase) return null;
 
-    const channel = supabase.channel(`typing:${conversationId}`);
+    const key = `typing:${conversationId}`;
+
+    // Reuse existing channel if already subscribed
+    if (this._typingChannels.has(key)) {
+      return this._typingChannels.get(key)!;
+    }
+
+    const channel = supabase.channel(key);
 
     channel
       .on('broadcast', { event: 'typing' }, ({ payload }) => {
@@ -400,16 +464,28 @@ class RealtimeService {
       })
       .subscribe();
 
+    this._typingChannels.set(key, channel);
     return channel;
   }
 
   /**
-   * Broadcast typing status
+   * Broadcast typing status.
+   *
+   * Reuses the channel created by `subscribeToTyping` so the broadcast
+   * actually reaches the same Supabase Realtime topic.
    */
   async sendTypingStatus(conversationId: string, isTyping: boolean) {
     if (!this.currentUserId || !supabase) return;
 
-    const channel = supabase.channel(`typing:${conversationId}`);
+    const key = `typing:${conversationId}`;
+    let channel = this._typingChannels.get(key);
+
+    // If no subscription exists yet, create and subscribe so the send works.
+    if (!channel) {
+      channel = supabase.channel(key).subscribe();
+      this._typingChannels.set(key, channel);
+    }
+
     await channel.send({
       type: 'broadcast',
       event: 'typing',

@@ -1,14 +1,31 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useCallback, useRef } from 'react';
 import { supabase, isSupabaseConfigured } from '@/lib/supabase';
 import { Database } from '@/lib/database.types';
+import { realtimeService } from '@/lib/realtime';
 import * as Haptics from 'expo-haptics';
 
 type Message = Database['public']['Tables']['messages']['Row'];
+
+function isConversationMessage(message: Message, userId: string, otherUserId: string) {
+  return (
+    (message.sender_id === userId && message.receiver_id === otherUserId) ||
+    (message.sender_id === otherUserId && message.receiver_id === userId)
+  );
+}
+
+/** Stable conversation ID for typing channel (deterministic ordering). */
+function conversationId(a: string, b: string): string {
+  return a < b ? `${a}:${b}` : `${b}:${a}`;
+}
 
 export function useMessages(userId: string, otherUserId: string) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<Error | null>(null);
+  const [isOtherUserTyping, setIsOtherUserTyping] = useState(false);
+
+  // Typing timeout ref — clear "typing" indicator after 3 s of no signal.
+  const typingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     const client = supabase;
@@ -18,7 +35,6 @@ export function useMessages(userId: string, otherUserId: string) {
       return;
     }
 
-    // Fetch initial messages
     const fetchMessages = async () => {
       try {
         const { data, error } = await client
@@ -31,6 +47,7 @@ export function useMessages(userId: string, otherUserId: string) {
 
         if (error) throw error;
         setMessages(data || []);
+        setError(null);
       } catch (err) {
         setError(err as Error);
         console.error('Error fetching messages:', err);
@@ -41,20 +58,25 @@ export function useMessages(userId: string, otherUserId: string) {
 
     fetchMessages();
 
-    // Subscribe to real-time updates
     const channel = client
-      .channel('messages-changes')
+      .channel(`messages:${userId}:${otherUserId}`)
       .on(
         'postgres_changes',
         {
           event: 'INSERT',
           schema: 'public',
           table: 'messages',
-          filter: `or(and(sender_id.eq.${userId},receiver_id.eq.${otherUserId}),and(sender_id.eq.${otherUserId},receiver_id.eq.${userId}))`,
         },
         (payload) => {
-          setMessages((prev) => [...prev, payload.new as Message]);
-          // Haptic feedback for new message
+          const next = payload.new as Message;
+          if (!isConversationMessage(next, userId, otherUserId)) return;
+
+          setMessages((prev) => {
+            if (prev.some((msg) => msg.id === next.id)) return prev;
+            return [...prev, next].sort(
+              (a, b) => new Date(a.created_at || 0).getTime() - new Date(b.created_at || 0).getTime()
+            );
+          });
           Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
         }
       )
@@ -66,17 +88,50 @@ export function useMessages(userId: string, otherUserId: string) {
           table: 'messages',
         },
         (payload) => {
+          const updated = payload.new as Message;
+          if (!isConversationMessage(updated, userId, otherUserId)) return;
+
           setMessages((prev) =>
-            prev.map((msg) => (msg.id === payload.new.id ? (payload.new as Message) : msg))
+            prev.map((msg) => (msg.id === updated.id ? updated : msg))
           );
         }
       )
       .subscribe();
 
+    // --- Typing indicator subscription ---
+    const convId = conversationId(userId, otherUserId);
+    let typingChannel: Awaited<ReturnType<typeof realtimeService.subscribeToTyping>> = null;
+
+    realtimeService.subscribeToTyping(convId, (typingUserId, isTyping) => {
+      if (typingUserId === otherUserId) {
+        setIsOtherUserTyping(isTyping);
+
+        // Auto-clear after 3 seconds of no "stop" signal
+        if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
+        if (isTyping) {
+          typingTimeoutRef.current = setTimeout(() => {
+            setIsOtherUserTyping(false);
+          }, 3000);
+        }
+      }
+    }).then((ch) => { typingChannel = ch; });
+
     return () => {
       channel.unsubscribe();
+      typingChannel?.unsubscribe();
+      if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
     };
   }, [userId, otherUserId]);
+
+  /** Notify the other user that we are typing (or stopped). Debounce at the call-site. */
+  const sendTyping = useCallback(
+    (isTyping: boolean) => {
+      if (!userId || !otherUserId) return;
+      const convId = conversationId(userId, otherUserId);
+      realtimeService.sendTypingStatus(convId, isTyping).catch(() => undefined);
+    },
+    [userId, otherUserId],
+  );
 
   const sendMessage = async (
     content: string,
@@ -94,12 +149,10 @@ export function useMessages(userId: string, otherUserId: string) {
         receiver_id: otherUserId,
       };
 
-      // Add content if provided
       if (content) {
         messageData.content = content;
       }
 
-      // Add media fields if provided
       if (mediaUrl) {
         messageData.media_url = mediaUrl;
         messageData.media_type = mediaType;
@@ -135,5 +188,5 @@ export function useMessages(userId: string, otherUserId: string) {
     }
   };
 
-  return { messages, isLoading, error, sendMessage, markAsRead };
+  return { messages, isLoading, error, sendMessage, markAsRead, isOtherUserTyping, sendTyping };
 }

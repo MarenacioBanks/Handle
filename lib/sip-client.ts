@@ -27,6 +27,7 @@ import {
 
 import { realtimeService } from './realtime';
 import { sipCallLogger } from './sip-call-logger';
+import { callLogger } from './call-logger';
 import { validateSIPConfig } from './sip-validate';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { logger } from './logger';
@@ -278,7 +279,7 @@ class SIPClient {
     // Set up session state handlers
     this.setupSessionHandlers(inviter, callId);
 
-    // Create call record best-effort
+    // Create call record best-effort (SIP-specific table)
     this.callStartedAt.set(callId, Date.now());
     sipCallLogger
       .create({
@@ -292,6 +293,19 @@ class SIPClient {
         if (recordId) this.callRecordIds.set(callId, recordId);
       })
       .catch(() => undefined);
+
+    // Also write to the unified `calls` table so the call appears in the
+    // combined call history and triggers Realtime events for the callee.
+    if (this.currentUserId && handleId) {
+      callLogger
+        .create({
+          callerId: this.currentUserId,
+          calleeId: handleId,
+          callType: hasVideo ? 'video' : 'voice',
+          status: 'ringing',
+        })
+        .catch(() => undefined);
+    }
 
     try {
       // Send INVITE
@@ -538,7 +552,7 @@ class SIPClient {
     };
     this.activeSessions.set(callId, callSession);
 
-    // Create call record best-effort
+    // Create call record best-effort (SIP-specific table)
     this.callStartedAt.set(callId, Date.now());
     sipCallLogger
       .create({
@@ -552,6 +566,10 @@ class SIPClient {
         if (recordId) this.callRecordIds.set(callId, recordId);
       })
       .catch(() => undefined);
+
+    // Note: for inbound SIP calls the unified `calls` record is created by
+    // the caller side.  If the caller is also a Handle user, the record
+    // already exists.  We skip creating a duplicate here.
 
     // Set up session handlers
     this.setupSessionHandlers(invitation, callId);

@@ -13,6 +13,8 @@ export interface HandleAvailabilityResult {
   available: boolean;
   handle: string;
   suggestions?: string[];
+  /** True when the check failed due to a network / connectivity error (not because the handle is taken). */
+  networkError?: boolean;
 }
 
 /**
@@ -84,14 +86,6 @@ export function validateHandleFormat(handle: string): HandleValidationResult {
     return {
       isValid: false,
       error: 'Handle can only contain lowercase letters, numbers, and underscores',
-    };
-  }
-
-  // Check if starts with number
-  if (/^\d/.test(cleanHandle)) {
-    return {
-      isValid: false,
-      error: 'Handle cannot start with a number',
     };
   }
 

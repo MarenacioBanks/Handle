@@ -2,128 +2,68 @@ import {
   View,
   Text,
   StyleSheet,
-  ScrollView,
   TouchableOpacity,
   TextInput,
+  ScrollView,
   KeyboardAvoidingView,
   Platform,
-  Animated,
   ActivityIndicator,
+  RefreshControl,
 } from 'react-native';
 import { Colors, Spacing, Typography, BorderRadius } from '@/constants/theme';
+import { useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { BlurView } from 'expo-blur';
-import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { router, useLocalSearchParams } from 'expo-router';
-import { toVoiceCallRoute, toVideoCallRoute, safeBack } from '@/lib/routes';
-import { useState, useRef, useEffect, useCallback } from 'react';
-import { useTextGeneration } from '@fastshot/ai';
+import React, { useState, useRef, useCallback, useEffect } from 'react';
 import * as Haptics from 'expo-haptics';
+
+import { safeBack } from '@/lib/routes';
 import { sendEmail } from '@/lib/email';
+import { useUser } from '@/hooks/useUser';
+import { useMailThread, type MailMessage } from '@/hooks/useMailbox';
+import { supabase, isSupabaseConfigured } from '@/lib/supabase';
 
-interface EmailMessage {
-  id: string;
-  sender: string;
-  senderEmail: string;
-  content: string;
-  timestamp: Date;
-  isMe: boolean;
-}
-
-// Mock email thread data
-const MOCK_EMAIL_THREAD: EmailMessage[] = [
-  {
-    id: '1',
-    sender: 'Sarah Johnson',
-    senderEmail: 'sarah.j@company.com',
-    content: 'Hi team,\n\nI wanted to reach out regarding our Q3 strategy call. As discussed, we need to finalize our roadmap priorities before the board meeting next week.\n\nKey points we need to address:\n• Revenue forecasting for Q4\n• Product launch timeline adjustments\n• Resource allocation for the new initiative\n\nPlease review the attached deck and let me know your thoughts by EOD Friday.',
-    timestamp: new Date('2024-01-15T09:00:00'),
-    isMe: false,
-  },
-  {
-    id: '2',
-    sender: 'You',
-    senderEmail: 'me@company.com',
-    content: 'Thanks Sarah!\n\nI\'ve reviewed the deck and have some thoughts on the revenue forecasting section. Can we schedule a quick sync tomorrow?',
-    timestamp: new Date('2024-01-15T10:30:00'),
-    isMe: true,
-  },
-  {
-    id: '3',
-    sender: 'Sarah Johnson',
-    senderEmail: 'sarah.j@company.com',
-    content: 'Absolutely! How does 2pm work for you?\n\nAlso, I wanted to loop in Alex on this - he has some valuable insights on the product launch timeline that we discussed last week.',
-    timestamp: new Date('2024-01-15T11:15:00'),
-    isMe: false,
-  },
-  {
-    id: '4',
-    sender: 'Alex Martinez',
-    senderEmail: 'alex.m@company.com',
-    content: 'Hi all,\n\nThanks for including me! I\'ve been working on the timeline adjustments and have some good news - we might be able to accelerate the launch by 2 weeks if we prioritize the core features.\n\nI\'ll prepare a detailed breakdown for tomorrow\'s call.',
-    timestamp: new Date('2024-01-15T14:22:00'),
-    isMe: false,
-  },
-];
-
-export default function EmailChatScreen() {
+export default function EmailThreadScreen() {
   const insets = useSafeAreaInsets();
-  const { id: idRaw } = useLocalSearchParams();
-  const id = Array.isArray(idRaw) ? idRaw[0] : idRaw;
-  const [messages, setMessages] = useState<EmailMessage[]>(MOCK_EMAIL_THREAD);
+  const { id: threadOrUserId, email: targetEmail } = useLocalSearchParams<{
+    id: string;
+    email?: string;
+  }>();
+
+  const { user } = useUser();
+  const userId = user?.id;
+  const userEmailAlias = user?.email_alias ?? user?.email ?? '';
+
+  const { messages, isLoading, error, refresh, markThreadRead } = useMailThread(
+    userId,
+    threadOrUserId
+  );
+
   const [replyText, setReplyText] = useState('');
-  const [showSummary, setShowSummary] = useState(true);
-  const [summary, setSummary] = useState<string | null>(null);
   const [isSending, setIsSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
+  const [composeMode, setComposeMode] = useState(false);
+  const [composeSubject, setComposeSubject] = useState('');
   const scrollViewRef = useRef<ScrollView>(null);
-  const pulseAnim = useRef(new Animated.Value(1)).current;
 
-  const { generateText, isLoading: isGeneratingSummary } = useTextGeneration();
+  // Determine if this is a new compose (navigated from dialer with email param)
+  // vs opening an existing thread
+  const isNewCompose = messages.length === 0 && Boolean(targetEmail);
 
-  // Pulse animation for AI indicator
   useEffect(() => {
-    Animated.loop(
-      Animated.sequence([
-        Animated.timing(pulseAnim, {
-          toValue: 1.2,
-          duration: 800,
-          useNativeDriver: true,
-        }),
-        Animated.timing(pulseAnim, {
-          toValue: 1,
-          duration: 800,
-          useNativeDriver: true,
-        }),
-      ])
-    ).start();
-  }, [pulseAnim]);
-
-  const generateSummary = useCallback(async () => {
-    const threadContent = messages.map((m) => `${m.sender}: ${m.content}`).join('\n\n');
-
-    try {
-      const result = await generateText(
-        `Generate a concise TL;DR summary (2-3 sentences max) of this email thread. Focus on the key decisions, action items, and outcomes:\n\n${threadContent}`
-      );
-      if (result) {
-        setSummary(result);
-      }
-    } catch (error) {
-      console.error('Error generating summary:', error);
-      setSummary(
-        'Q3 strategy discussion with focus on revenue forecasting, product launch timeline, and resource allocation. Meeting scheduled for tomorrow at 2pm. Possible 2-week launch acceleration.'
-      );
+    if (isNewCompose) {
+      setComposeMode(true);
     }
-  }, [generateText, messages]);
+  }, [isNewCompose]);
 
-  // Generate TL;DR summary on mount
+  // Mark thread as read when opened
   useEffect(() => {
-    generateSummary();
-  }, [generateSummary]);
+    if (messages.length > 0) {
+      markThreadRead();
+    }
+  }, [messages.length, markThreadRead]);
 
-  const sendReply = async () => {
+  const sendReply = useCallback(async () => {
     const text = replyText.trim();
     if (!text || isSending) return;
 
@@ -131,29 +71,58 @@ export default function EmailChatScreen() {
     setSendError(null);
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
 
-    // Mock-thread routing: send to the most recent non-me sender in the thread
-    const lastExternal = [...messages].reverse().find((m) => !m.isMe);
-    const to = lastExternal?.senderEmail ?? 'test@example.com';
+    // Determine recipient
+    let toAddress: string;
+    let subject: string;
 
-    // Optimistic UI
-    const newMessage: EmailMessage = {
-      id: Date.now().toString(),
-      sender: 'You',
-      senderEmail: 'me@company.com',
-      content: text,
-      timestamp: new Date(),
-      isMe: true,
-    };
+    if (composeMode && targetEmail) {
+      toAddress = targetEmail;
+      subject = composeSubject || 'Message from Handle';
+    } else {
+      // Reply to the most recent non-me sender
+      const lastInbound = [...messages].reverse().find(m => m.direction === 'inbound');
+      toAddress = lastInbound?.from_address ?? targetEmail ?? '';
+      subject = messages[0]?.subject
+        ? `Re: ${messages[0].subject.replace(/^Re:\s*/i, '')}`
+        : 'Reply from Handle';
+    }
 
-    setMessages((prev) => [...prev, newMessage]);
-    setReplyText('');
+    if (!toAddress) {
+      setSendError('No recipient address');
+      setIsSending(false);
+      return;
+    }
 
     try {
+      // Send via Edge Function
       await sendEmail({
-        to,
-        subject: 'Re: Q3 Strategy Call Notes',
+        to: toAddress,
+        subject,
         text,
       });
+
+      // Log outbound email to mailbox table
+      if (isSupabaseConfigured && supabase && userId) {
+        const threadId =
+          messages.length > 0
+            ? messages[0].thread_id ?? messages[0].id
+            : undefined;
+
+        await supabase.from('mailbox').insert({
+          user_id: userId,
+          direction: 'outbound',
+          from_address: userEmailAlias,
+          to_address: toAddress,
+          subject,
+          body_text: text,
+          thread_id: threadId ?? undefined,
+          in_reply_to: messages.length > 0 ? messages[messages.length - 1].id : undefined,
+        });
+      }
+
+      setReplyText('');
+      if (composeMode) setComposeMode(false);
+      refresh();
 
       setTimeout(() => {
         scrollViewRef.current?.scrollToEnd({ animated: true });
@@ -164,173 +133,195 @@ export default function EmailChatScreen() {
     } finally {
       setIsSending(false);
     }
+  }, [replyText, isSending, messages, composeMode, composeSubject, targetEmail, userId, userEmailAlias, refresh]);
+
+  const formatTime = (dateStr: string) => {
+    const date = new Date(dateStr);
+    const now = new Date();
+    const diffMs = now.getTime() - date.getTime();
+    const diffDays = Math.floor(diffMs / (1000 * 60 * 60 * 24));
+
+    if (diffDays === 0) {
+      return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    } else if (diffDays === 1) {
+      return 'Yesterday';
+    } else if (diffDays < 7) {
+      return date.toLocaleDateString([], { weekday: 'short' });
+    }
+    return date.toLocaleDateString([], { month: 'short', day: 'numeric' });
   };
 
-  const formatTime = (date: Date) => {
-    return date.toLocaleTimeString('en-US', {
-      hour: 'numeric',
-      minute: '2-digit',
-    });
+  const getAvatarColor = (address: string) => {
+    const hash = address.split('').reduce((acc, c) => acc + c.charCodeAt(0), 0);
+    const colors = [Colors.primary, '#FF6B6B', '#4ECDC4', '#45B7D1', '#96CEB4'];
+    return colors[hash % colors.length];
   };
 
-  const getAvatarColor = (sender: string) => {
-    const colors = [Colors.primary, Colors.success, Colors.warning, '#9333EA'];
-    const index = sender.charCodeAt(0) % colors.length;
-    return colors[index];
+  const renderMessage = (msg: MailMessage) => {
+    const isMe = msg.direction === 'outbound';
+    const displayName = isMe ? 'You' : (msg.from_name ?? msg.from_address);
+
+    return (
+      <View key={msg.id} style={[styles.messageCard, isMe && styles.messageCardMe]}>
+        <View style={styles.messageHeader}>
+          <View style={[styles.avatar, { backgroundColor: getAvatarColor(msg.from_address) }]}>
+            <Text style={styles.avatarText}>{displayName[0]?.toUpperCase()}</Text>
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.senderName}>{displayName}</Text>
+            <Text style={styles.senderEmail}>{msg.from_address}</Text>
+          </View>
+          <Text style={styles.timestamp}>{formatTime(msg.sent_at)}</Text>
+        </View>
+        <Text style={styles.messageBody}>{msg.body_text ?? msg.body_html ?? ''}</Text>
+      </View>
+    );
   };
+
+  // ── Compose mode (new email) ──────────────────────────────────────────
+  if (composeMode) {
+    return (
+      <KeyboardAvoidingView
+        style={[styles.container, { paddingTop: insets.top, paddingBottom: insets.bottom }]}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
+        <View style={styles.header}>
+          <TouchableOpacity onPress={() => safeBack()} style={styles.backButton}>
+            <Ionicons name="chevron-back" size={24} color={Colors.text} />
+          </TouchableOpacity>
+          <Text style={styles.headerTitle}>New Email</Text>
+          <View style={{ width: 24 }} />
+        </View>
+
+        <ScrollView style={styles.composeBody}>
+          <View style={styles.composeField}>
+            <Text style={styles.composeLabel}>To</Text>
+            <Text style={styles.composeValue}>{targetEmail}</Text>
+          </View>
+          <View style={styles.composeField}>
+            <Text style={styles.composeLabel}>Subject</Text>
+            <TextInput
+              style={styles.composeInput}
+              value={composeSubject}
+              onChangeText={setComposeSubject}
+              placeholder="Subject"
+              placeholderTextColor={Colors.textMuted}
+            />
+          </View>
+          <TextInput
+            style={styles.composeBodyInput}
+            value={replyText}
+            onChangeText={setReplyText}
+            placeholder="Write your message..."
+            placeholderTextColor={Colors.textMuted}
+            multiline
+            textAlignVertical="top"
+          />
+        </ScrollView>
+
+        {sendError && (
+          <View style={styles.errorBanner}>
+            <Text style={styles.errorText}>⚠️ {sendError}</Text>
+          </View>
+        )}
+
+        <View style={[styles.composeActions, { paddingBottom: insets.bottom + Spacing.sm }]}>
+          <TouchableOpacity
+            style={[styles.sendBtn, (!replyText.trim() || isSending) && styles.sendBtnDisabled]}
+            disabled={!replyText.trim() || isSending}
+            onPress={sendReply}
+          >
+            {isSending ? (
+              <ActivityIndicator size="small" color={Colors.background} />
+            ) : (
+              <>
+                <Ionicons name="send" size={18} color={Colors.background} />
+                <Text style={styles.sendBtnText}>Send</Text>
+              </>
+            )}
+          </TouchableOpacity>
+        </View>
+      </KeyboardAvoidingView>
+    );
+  }
+
+  // ── Thread view ───────────────────────────────────────────────────────
+  const threadSubject = messages[0]?.subject ?? 'Email';
 
   return (
     <KeyboardAvoidingView
-      style={[styles.container, { paddingTop: insets.top }]}
+      style={[styles.container, { paddingTop: insets.top, paddingBottom: insets.bottom }]}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
-      <StatusBar style="light" />
-
-      {/* Header */}
       <View style={styles.header}>
         <TouchableOpacity onPress={() => safeBack()} style={styles.backButton}>
           <Ionicons name="chevron-back" size={24} color={Colors.text} />
         </TouchableOpacity>
-
-        <View style={styles.headerInfo}>
-          <Text style={styles.headerTitle}>Re: Q3 Strategy Call Notes</Text>
-          <Text style={styles.headerSubtitle}>3 participants</Text>
-        </View>
-
-        <View style={styles.headerActions}>
-          <TouchableOpacity
-            style={styles.headerButton}
-            onPress={() => router.push(toVoiceCallRoute({ userId: id }))}
-          >
-            <Ionicons name="call" size={18} color={Colors.primary} />
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={styles.headerButton}
-            onPress={() => router.push(toVideoCallRoute({ userId: id }))}
-          >
-            <Ionicons name="videocam" size={18} color={Colors.primary} />
-          </TouchableOpacity>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.headerTitle} numberOfLines={1}>{threadSubject}</Text>
+          <Text style={styles.headerSubtitle}>{messages.length} message{messages.length !== 1 ? 's' : ''}</Text>
         </View>
       </View>
 
-      {/* AI TL;DR Summary */}
-      {showSummary && (
-        <BlurView intensity={30} tint="dark" style={styles.summaryCard}>
-          <TouchableOpacity
-            style={styles.summaryClose}
-            onPress={() => setShowSummary(false)}
-          >
-            <Ionicons name="close" size={16} color={Colors.textSecondary} />
+      {isLoading && messages.length === 0 ? (
+        <View style={styles.center}>
+          <ActivityIndicator size="large" color={Colors.primary} />
+          <Text style={styles.loadingText}>Loading thread…</Text>
+        </View>
+      ) : error ? (
+        <View style={styles.center}>
+          <Ionicons name="alert-circle-outline" size={48} color={Colors.error} />
+          <Text style={styles.errorText}>Failed to load emails</Text>
+          <TouchableOpacity onPress={refresh} style={styles.retryBtn}>
+            <Text style={styles.retryText}>Retry</Text>
           </TouchableOpacity>
-
-          <View style={styles.summaryHeader}>
-            <Animated.View style={{ transform: [{ scale: pulseAnim }] }}>
-              <Ionicons name="sparkles" size={16} color={Colors.primary} />
-            </Animated.View>
-            <Text style={styles.summaryLabel}>Newell AI • TL;DR</Text>
-          </View>
-
-          {isGeneratingSummary ? (
-            <View style={styles.summaryLoading}>
-              <ActivityIndicator size="small" color={Colors.primary} />
-              <Text style={styles.loadingText}>Generating summary...</Text>
-            </View>
-          ) : (
-            <Text style={styles.summaryText}>
-              {summary || 'Unable to generate summary'}
-            </Text>
-          )}
-        </BlurView>
+        </View>
+      ) : messages.length === 0 ? (
+        <View style={styles.center}>
+          <Ionicons name="mail-outline" size={48} color={Colors.textMuted} />
+          <Text style={styles.emptyText}>No messages yet</Text>
+        </View>
+      ) : (
+        <ScrollView
+          ref={scrollViewRef}
+          style={styles.messageList}
+          contentContainerStyle={styles.messageListContent}
+          refreshControl={
+            <RefreshControl refreshing={isLoading} onRefresh={refresh} tintColor={Colors.primary} />
+          }
+          onContentSizeChange={() =>
+            scrollViewRef.current?.scrollToEnd({ animated: false })
+          }
+        >
+          {messages.map(renderMessage)}
+        </ScrollView>
       )}
 
-      {/* Chat-like Email Thread */}
-      <ScrollView
-        ref={scrollViewRef}
-        style={styles.messagesContainer}
-        contentContainerStyle={styles.messagesContent}
-        showsVerticalScrollIndicator={false}
-      >
-        {messages.map((message, index) => (
-          <View
-            key={message.id}
-            style={[
-              styles.messageWrapper,
-              message.isMe ? styles.myMessageWrapper : styles.otherMessageWrapper,
-            ]}
-          >
-            {!message.isMe && (
-              <View
-                style={[
-                  styles.avatar,
-                  { backgroundColor: getAvatarColor(message.sender) + '30' },
-                ]}
-              >
-                <Text style={[styles.avatarText, { color: getAvatarColor(message.sender) }]}>
-                  {message.sender.charAt(0)}
-                </Text>
-              </View>
-            )}
+      {/* Reply bar */}
+      {sendError && (
+        <View style={styles.errorBanner}>
+          <Text style={styles.errorText}>⚠️ {sendError}</Text>
+        </View>
+      )}
 
-            <View
-              style={[
-                styles.messageBubble,
-                message.isMe ? styles.myBubble : styles.otherBubble,
-              ]}
-            >
-              {!message.isMe && (
-                <Text style={styles.senderName}>{message.sender}</Text>
-              )}
-              <Text style={[styles.messageText, message.isMe && styles.myMessageText]}>
-                {message.content}
-              </Text>
-              <Text style={[styles.messageTime, message.isMe && styles.myMessageTime]}>
-                {formatTime(message.timestamp)}
-              </Text>
-            </View>
-          </View>
-        ))}
-
-        <View style={{ height: Spacing.lg }} />
-      </ScrollView>
-
-      {/* Reply Input */}
-      <View style={[styles.replyContainer, { paddingBottom: insets.bottom + Spacing.sm }]}>
-        {sendError ? (
-          <Text style={styles.sendErrorText}>{sendError}</Text>
-        ) : null}
-        <TouchableOpacity style={styles.attachButton}>
-          <Ionicons name="attach" size={24} color={Colors.primary} />
-        </TouchableOpacity>
-
+      <View style={[styles.replyBar, { paddingBottom: insets.bottom + Spacing.xs }]}>
         <TextInput
           style={styles.replyInput}
-          placeholder="Reply to thread..."
-          placeholderTextColor={Colors.textMuted}
           value={replyText}
           onChangeText={setReplyText}
+          placeholder="Reply…"
+          placeholderTextColor={Colors.textMuted}
           multiline
         />
-
-        <TouchableOpacity style={styles.micButton}>
-          <Ionicons name="mic-outline" size={24} color={Colors.primary} />
-        </TouchableOpacity>
-
         <TouchableOpacity
-          style={[
-            styles.sendButton,
-            (!replyText.trim() || isSending) && styles.sendButtonDisabled,
-          ]}
-          onPress={sendReply}
+          style={[styles.replySendBtn, (!replyText.trim() || isSending) && styles.sendBtnDisabled]}
           disabled={!replyText.trim() || isSending}
+          onPress={sendReply}
         >
           {isSending ? (
             <ActivityIndicator size="small" color={Colors.background} />
           ) : (
-            <Ionicons
-              name="send"
-              size={20}
-              color={replyText.trim() ? Colors.background : Colors.textMuted}
-            />
+            <Ionicons name="send" size={20} color={Colors.background} />
           )}
         </TouchableOpacity>
       </View>
@@ -346,187 +337,114 @@ const styles = StyleSheet.create({
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: Spacing.lg,
-    paddingVertical: Spacing.md,
+    paddingHorizontal: Spacing.md,
+    paddingVertical: Spacing.sm,
     borderBottomWidth: 1,
     borderBottomColor: Colors.border,
+    gap: Spacing.sm,
   },
   backButton: {
-    marginRight: Spacing.sm,
-  },
-  headerInfo: {
-    flex: 1,
+    padding: Spacing.xs,
   },
   headerTitle: {
-    ...Typography.body,
+    ...Typography.h3,
     color: Colors.text,
-    fontWeight: '600',
   },
   headerSubtitle: {
     ...Typography.caption,
-    color: Colors.textSecondary,
-    marginTop: 2,
+    color: Colors.textMuted,
   },
-  headerActions: {
-    flexDirection: 'row',
+  center: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
     gap: Spacing.sm,
   },
-  headerButton: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: Colors.surface,
-    justifyContent: 'center',
-    alignItems: 'center',
-    borderWidth: 1,
-    borderColor: Colors.primary + '40',
-  },
-  summaryCard: {
-    marginHorizontal: Spacing.lg,
-    marginTop: Spacing.md,
-    padding: Spacing.md,
-    borderRadius: BorderRadius.md,
-    backgroundColor: Colors.glassBg,
-    borderWidth: 1,
-    borderColor: Colors.primary + '40',
-    overflow: 'hidden',
-  },
-  summaryClose: {
-    position: 'absolute',
-    top: Spacing.sm,
-    right: Spacing.sm,
-    zIndex: 1,
-  },
-  summaryHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: Spacing.sm,
-  },
-  summaryLabel: {
-    ...Typography.caption,
-    color: Colors.primary,
-    fontWeight: '700',
-    marginLeft: Spacing.xs,
-    letterSpacing: 0.5,
-  },
-  summaryLoading: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
   loadingText: {
-    ...Typography.bodySmall,
-    color: Colors.textSecondary,
-    marginLeft: Spacing.sm,
+    ...Typography.body,
+    color: Colors.textMuted,
+    marginTop: Spacing.sm,
   },
-  summaryText: {
-    ...Typography.bodySmall,
-    color: Colors.text,
-    lineHeight: 20,
+  emptyText: {
+    ...Typography.body,
+    color: Colors.textMuted,
   },
-  messagesContainer: {
+  messageList: {
     flex: 1,
   },
-  messagesContent: {
-    paddingHorizontal: Spacing.lg,
-    paddingTop: Spacing.md,
+  messageListContent: {
+    padding: Spacing.md,
+    gap: Spacing.md,
   },
-  messageWrapper: {
+  messageCard: {
+    backgroundColor: Colors.surface,
+    borderRadius: BorderRadius.md,
+    padding: Spacing.md,
+    borderLeftWidth: 3,
+    borderLeftColor: Colors.primary,
+  },
+  messageCardMe: {
+    borderLeftColor: Colors.textMuted,
+  },
+  messageHeader: {
     flexDirection: 'row',
-    marginBottom: Spacing.md,
-  },
-  myMessageWrapper: {
-    justifyContent: 'flex-end',
-  },
-  otherMessageWrapper: {
-    justifyContent: 'flex-start',
+    alignItems: 'center',
+    gap: Spacing.sm,
+    marginBottom: Spacing.sm,
   },
   avatar: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
+    width: 32,
+    height: 32,
+    borderRadius: 16,
     justifyContent: 'center',
     alignItems: 'center',
-    marginRight: Spacing.sm,
   },
   avatarText: {
-    ...Typography.body,
+    color: Colors.white,
     fontWeight: '700',
-  },
-  messageBubble: {
-    maxWidth: '80%',
-    padding: Spacing.md,
-    borderRadius: BorderRadius.md,
-  },
-  myBubble: {
-    backgroundColor: Colors.primary,
-    borderBottomRightRadius: 4,
-  },
-  otherBubble: {
-    backgroundColor: Colors.surface,
-    borderBottomLeftRadius: 4,
-    borderWidth: 1,
-    borderColor: Colors.border,
+    fontSize: 14,
   },
   senderName: {
-    ...Typography.caption,
-    color: Colors.primary,
-    fontWeight: '600',
-    marginBottom: Spacing.xs,
-  },
-  messageText: {
-    ...Typography.bodySmall,
+    ...Typography.body,
     color: Colors.text,
-    lineHeight: 20,
+    fontWeight: '600',
   },
-  myMessageText: {
-    color: Colors.background,
-  },
-  messageTime: {
+  senderEmail: {
     ...Typography.caption,
     color: Colors.textMuted,
-    marginTop: Spacing.xs,
-    textAlign: 'right',
   },
-  myMessageTime: {
-    color: 'rgba(15, 23, 42, 0.6)',
+  timestamp: {
+    ...Typography.caption,
+    color: Colors.textMuted,
   },
-  replyContainer: {
+  messageBody: {
+    ...Typography.body,
+    color: Colors.text,
+    lineHeight: 22,
+  },
+  replyBar: {
     flexDirection: 'row',
     alignItems: 'flex-end',
-    paddingHorizontal: Spacing.lg,
+    paddingHorizontal: Spacing.md,
     paddingTop: Spacing.sm,
     borderTopWidth: 1,
     borderTopColor: Colors.border,
-    backgroundColor: Colors.background,
+    backgroundColor: Colors.surface,
     gap: Spacing.sm,
-  },
-  sendErrorText: {
-    position: 'absolute',
-    top: -18,
-    left: Spacing.lg,
-    right: Spacing.lg,
-    ...Typography.caption,
-    color: Colors.error,
-  },
-  attachButton: {
-    padding: Spacing.xs,
   },
   replyInput: {
     flex: 1,
-    maxHeight: 100,
-    backgroundColor: Colors.surface,
+    ...Typography.body,
+    color: Colors.text,
+    backgroundColor: Colors.background,
     borderRadius: BorderRadius.md,
     paddingHorizontal: Spacing.md,
     paddingVertical: Spacing.sm,
-    color: Colors.text,
-    ...Typography.body,
+    maxHeight: 100,
     borderWidth: 1,
     borderColor: Colors.border,
   },
-  micButton: {
-    padding: Spacing.xs,
-  },
-  sendButton: {
+  replySendBtn: {
     width: 40,
     height: 40,
     borderRadius: 20,
@@ -534,7 +452,84 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
   },
-  sendButtonDisabled: {
-    backgroundColor: Colors.surface,
+  errorBanner: {
+    backgroundColor: Colors.error + '20',
+    paddingHorizontal: Spacing.md,
+    paddingVertical: Spacing.xs,
+  },
+  errorText: {
+    ...Typography.caption,
+    color: Colors.error,
+  },
+  retryBtn: {
+    backgroundColor: Colors.primary,
+    paddingHorizontal: Spacing.lg,
+    paddingVertical: Spacing.sm,
+    borderRadius: BorderRadius.md,
+    marginTop: Spacing.sm,
+  },
+  retryText: {
+    ...Typography.body,
+    color: Colors.background,
+    fontWeight: '600',
+  },
+  // Compose mode styles
+  composeBody: {
+    flex: 1,
+    padding: Spacing.md,
+  },
+  composeField: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: Spacing.sm,
+    borderBottomWidth: 1,
+    borderBottomColor: Colors.border,
+    gap: Spacing.sm,
+  },
+  composeLabel: {
+    ...Typography.body,
+    color: Colors.textMuted,
+    fontWeight: '600',
+    width: 60,
+  },
+  composeValue: {
+    ...Typography.body,
+    color: Colors.text,
+    flex: 1,
+  },
+  composeInput: {
+    flex: 1,
+    ...Typography.body,
+    color: Colors.text,
+  },
+  composeBodyInput: {
+    ...Typography.body,
+    color: Colors.text,
+    marginTop: Spacing.md,
+    minHeight: 200,
+    textAlignVertical: 'top',
+  },
+  composeActions: {
+    paddingHorizontal: Spacing.md,
+    paddingTop: Spacing.sm,
+    borderTopWidth: 1,
+    borderTopColor: Colors.border,
+  },
+  sendBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: Spacing.xs,
+    backgroundColor: Colors.primary,
+    paddingVertical: Spacing.md,
+    borderRadius: BorderRadius.md,
+  },
+  sendBtnDisabled: {
+    opacity: 0.4,
+  },
+  sendBtnText: {
+    ...Typography.body,
+    color: Colors.background,
+    fontWeight: '700',
   },
 });

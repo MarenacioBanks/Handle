@@ -456,6 +456,12 @@ export type Database = {
           }
         ]
       }
+      mailbox: {
+        Row: { id: string; user_id: string; direction: string; from_address: string; from_name: string | null; to_address: string; to_name: string | null; subject: string; body_text: string | null; body_html: string | null; thread_id: string | null; in_reply_to: string | null; read_at: string | null; starred: boolean; archived: boolean; provider_id: string | null; sent_at: string; created_at: string }
+        Insert: { id?: string; user_id: string; direction?: string; from_address: string; from_name?: string | null; to_address: string; to_name?: string | null; subject?: string; body_text?: string | null; body_html?: string | null; thread_id?: string | null; in_reply_to?: string | null; read_at?: string | null; starred?: boolean; archived?: boolean; provider_id?: string | null; sent_at?: string; created_at?: string }
+        Update: { id?: string; user_id?: string; direction?: string; from_address?: string; from_name?: string | null; to_address?: string; to_name?: string | null; subject?: string; body_text?: string | null; body_html?: string | null; thread_id?: string | null; in_reply_to?: string | null; read_at?: string | null; starred?: boolean; archived?: boolean; provider_id?: string | null; sent_at?: string; created_at?: string }
+        Relationships: [{ foreignKeyName: "mailbox_user_id_fkey"; columns: ["user_id"]; isOneToOne: false; referencedRelation: "users"; referencedColumns: ["id"] }]
+      }
       users: {
         Row: {
           avatar_url: string | null
@@ -463,6 +469,7 @@ export type Database = {
           biometric_enabled: boolean | null
           created_at: string | null
           email: string | null
+          email_alias: string | null
           full_name: string
           ghost_mode: boolean | null
           handle: string
@@ -471,6 +478,7 @@ export type Database = {
           phone: string | null
           ping_level: string | null
           qr_background_url: string | null
+          sip_uri: string | null
           updated_at: string | null
           verified: boolean | null
         }
@@ -480,6 +488,7 @@ export type Database = {
           biometric_enabled?: boolean | null
           created_at?: string | null
           email?: string | null
+          email_alias?: string | null
           full_name: string
           ghost_mode?: boolean | null
           handle: string
@@ -488,6 +497,7 @@ export type Database = {
           phone?: string | null
           ping_level?: string | null
           qr_background_url?: string | null
+          sip_uri?: string | null
           updated_at?: string | null
           verified?: boolean | null
         }
@@ -497,6 +507,7 @@ export type Database = {
           biometric_enabled?: boolean | null
           created_at?: string | null
           email?: string | null
+          email_alias?: string | null
           full_name?: string
           ghost_mode?: boolean | null
           handle?: string
@@ -505,6 +516,7 @@ export type Database = {
           phone?: string | null
           ping_level?: string | null
           qr_background_url?: string | null
+          sip_uri?: string | null
           updated_at?: string | null
           verified?: boolean | null
         }

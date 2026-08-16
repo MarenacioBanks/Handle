@@ -17,10 +17,36 @@ export type AgoraInitOptions = {
   callType: AgoraCallType;
 };
 
-type AgoraSDK = typeof import('agora-rtc-sdk-ng');
+// NOTE: We intentionally avoid `typeof import('agora-rtc-sdk-ng')` here because
+// Metro would resolve the package at bundle time even for native builds.
+// The agora-rtc-sdk-ng package uses ES2022 private class fields (#) which are
+// not supported by Hermes, causing a SyntaxError at runtime on native platforms.
+// Instead we use `any` and load the SDK lazily only on web via an opaque
+// dynamic require that Metro's static analysis cannot follow.
+type AgoraSDK = any;
 
 function isNonEmptyString(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length > 0;
+}
+
+/**
+ * Dynamically load the Agora Web SDK.
+ *
+ * We must hide the module specifier from Metro's static require() resolver so
+ * the `agora-rtc-sdk-ng` bundle (which contains ES2022 private class fields)
+ * is never included in native (Hermes) builds.  Using `global[...](...)` with
+ * a runtime-constructed name makes the call completely opaque to Metro.
+ *
+ * This function is only called after a `Platform.OS === 'web'` guard so it
+ * will never execute on native.
+ */
+function loadAgoraSDK(): AgoraSDK {
+  // Construct both the function name and module specifier at runtime so Metro
+  // cannot statically resolve this call.
+  const fn = 'require';
+  const mod = ['agora', 'rtc', 'sdk', 'ng'].join('-');
+  // eslint-disable-next-line no-eval
+  return eval(`${fn}("${mod}")`);
 }
 
 /**
@@ -76,8 +102,9 @@ class AgoraService {
     }
 
     try {
-      this.sdk = await import('agora-rtc-sdk-ng');
-      this.client = this.sdk.default.createClient({ mode: 'rtc', codec: 'vp8' });
+      this.sdk = loadAgoraSDK();
+      const createClient = this.sdk.default?.createClient ?? this.sdk.createClient;
+      this.client = createClient({ mode: 'rtc', codec: 'vp8' });
 
       this.client.on('user-published', async (user: any, mediaType: 'audio' | 'video') => {
         try {
@@ -152,13 +179,14 @@ class AgoraService {
     await this.client.join(appId, opts.channel, token, opts.uid);
 
     // Create local tracks
+    const AgoraRTC = this.sdk.default ?? this.sdk;
     if (opts.callType === 'video') {
-      const [audioTrack, videoTrack] = await this.sdk.default.createMicrophoneAndCameraTracks();
+      const [audioTrack, videoTrack] = await AgoraRTC.createMicrophoneAndCameraTracks();
       this.localAudioTrack = audioTrack;
       this.localVideoTrack = videoTrack;
       await this.client.publish([audioTrack, videoTrack]);
     } else {
-      const audioTrack = await this.sdk.default.createMicrophoneAudioTrack();
+      const audioTrack = await AgoraRTC.createMicrophoneAudioTrack();
       this.localAudioTrack = audioTrack;
       this.localVideoTrack = null;
       await this.client.publish([audioTrack]);

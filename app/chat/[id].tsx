@@ -17,7 +17,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router, useLocalSearchParams } from 'expo-router';
 import { safeBack } from '@/lib/routes';
 import { resolveHandleOrNull } from '@/lib/handle-resolver';
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, useCallback } from 'react';
 // import { useTextGeneration } from '@fastshot/ai';
 import * as Haptics from 'expo-haptics';
 import * as ImagePicker from 'expo-image-picker';
@@ -28,12 +28,15 @@ import { ImageScanner } from '@/components/ai/ImageScanner';
 // import { AIThinkingIndicator } from '@/components/ai/AIThinkingIndicator';
 import { ToneAnalysisBadge } from '@/components/tactical/ToneAnalysisBadge';
 import { MediaVault } from '@/components/tactical/MediaVault';
+import { TypingIndicator } from '@/components/chat/TypingIndicator';
+import { MessageStatusIndicator } from '@/components/chat/MessageStatusIndicator';
 import { useMessages } from '@/hooks/useMessages';
 import { useUser } from '@/hooks/useUser';
 import { useUserProfile } from '@/hooks/useUserProfile';
 // import { Database } from '@/lib/database.types';
 import { storageService } from '@/lib/storage';
 import { logger } from '@/lib/logger';
+import type { MessageStatus } from '@/lib/realtime';
 
 interface ChatMessage {
   id: string;
@@ -88,6 +91,9 @@ export default function ChatScreen() {
   const {
     messages: dbMessages,
     sendMessage: sendDbMessage,
+    markAsRead,
+    isOtherUserTyping,
+    sendTyping,
   } = useMessages(user?.id || '', otherUserId || '');
   const [inputText, setInputText] = useState('');
   const [isRecording, setIsRecording] = useState(false);
@@ -95,8 +101,48 @@ export default function ChatScreen() {
   const [playingVoiceId, setPlayingVoiceId] = useState<string | null>(null);
   const [showMediaVault, setShowMediaVault] = useState(false);
   const flatListRef = useRef<FlatList>(null);
+  const typingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const recordingPulse = useRef(new Animated.Value(1)).current;
+
+  // --- Mark incoming messages as read when they appear ---
+  useEffect(() => {
+    if (!user?.id) return;
+    const unreadFromOther = dbMessages.filter(
+      (m) => m.sender_id !== user.id && !m.read_at,
+    );
+    for (const msg of unreadFromOther) {
+      markAsRead(msg.id);
+    }
+  }, [dbMessages, user?.id, markAsRead]);
+
+  // --- Broadcast typing status on input changes ---
+  const handleTextChange = useCallback(
+    (text: string) => {
+      setInputText(text);
+
+      if (text.trim().length > 0) {
+        sendTyping(true);
+        // Auto-stop typing after 2 s of no further input
+        if (typingTimerRef.current) clearTimeout(typingTimerRef.current);
+        typingTimerRef.current = setTimeout(() => sendTyping(false), 2000);
+      } else {
+        sendTyping(false);
+        if (typingTimerRef.current) clearTimeout(typingTimerRef.current);
+      }
+    },
+    [sendTyping],
+  );
+
+  /** Derive a UI-level message status from the DB row. */
+  const getMessageStatus = useCallback(
+    (msg: ChatMessage): MessageStatus => {
+      if (msg.read_at) return 'read';
+      // We don't track 'delivered' separately in the DB yet — treat sent as delivered
+      return 'sent';
+    },
+    [],
+  );
 
   // Transform database messages to UI format
   const messages: ChatMessage[] = dbMessages.map((msg) => ({
@@ -142,6 +188,8 @@ export default function ChatScreen() {
     const messageText = text || inputText.trim();
     if (messageText && user) {
       try {
+        sendTyping(false);
+        if (typingTimerRef.current) clearTimeout(typingTimerRef.current);
         await sendDbMessage(messageText);
         setInputText('');
         
@@ -312,17 +360,21 @@ export default function ChatScreen() {
           >
             {item.content}
           </Text>
-          <Text
-            style={[
-              styles.messageTime,
-              item.sender === 'user' ? styles.userTime : styles.otherTime,
-            ]}
-          >
-            {item.timestamp.toLocaleTimeString('en-US', {
-              hour: 'numeric',
-              minute: '2-digit',
-            })}
-          </Text>
+          {item.sender === 'user' ? (
+            <MessageStatusIndicator
+              status={getMessageStatus(item)}
+              timestamp={item.timestamp}
+            />
+          ) : (
+            <Text
+              style={[styles.messageTime, styles.otherTime]}
+            >
+              {item.timestamp.toLocaleTimeString('en-US', {
+                hour: 'numeric',
+                minute: '2-digit',
+              })}
+            </Text>
+          )}
         </View>
       </View>
     );
@@ -398,11 +450,25 @@ export default function ChatScreen() {
         >
           <Ionicons name="folder-open" size={24} color={Colors.text} />
         </TouchableOpacity>
-        <TouchableOpacity style={{ marginLeft: Spacing.sm }}>
-          <Ionicons name="call-outline" size={24} color={Colors.text} />
+        <TouchableOpacity
+          style={{ marginLeft: Spacing.sm }}
+          disabled={!otherUserId}
+          onPress={() => {
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+            router.push(`/voice-call/${encodeURIComponent(otherUserId || '')}`);
+          }}
+        >
+          <Ionicons name="call-outline" size={24} color={otherUserId ? Colors.text : Colors.textMuted} />
         </TouchableOpacity>
-        <TouchableOpacity style={{ marginLeft: Spacing.md }}>
-          <Ionicons name="videocam-outline" size={24} color={Colors.text} />
+        <TouchableOpacity
+          style={{ marginLeft: Spacing.md }}
+          disabled={!otherUserId}
+          onPress={() => {
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+            router.push(`/video-call/${encodeURIComponent(otherUserId || '')}`);
+          }}
+        >
+          <Ionicons name="videocam-outline" size={24} color={otherUserId ? Colors.text : Colors.textMuted} />
         </TouchableOpacity>
       </View>
 
@@ -414,6 +480,12 @@ export default function ChatScreen() {
         keyExtractor={(item) => item.id}
         contentContainerStyle={styles.messagesList}
         showsVerticalScrollIndicator={false}
+      />
+
+      {/* Typing Indicator */}
+      <TypingIndicator
+        handle={otherUserProfile?.handle ? `@${otherUserProfile.handle}` : '@user'}
+        visible={isOtherUserTyping}
       />
 
       {/* AI Smart Reply Pro */}
@@ -453,7 +525,7 @@ export default function ChatScreen() {
           placeholder="Message..."
           placeholderTextColor={Colors.textMuted}
           value={inputText}
-          onChangeText={setInputText}
+          onChangeText={handleTextChange}
           multiline
         />
 

@@ -119,8 +119,7 @@ Using a platform like Azure Communication Services gives you voice, video, SMS, 
 
 **Planning architecture structure**
 
-Okay, I need to create an architecture that's concise but still detailed. I’ll break it down into sections: overview, requirements, high-level design, services, data model, protocols, mobile app considerations, scaling, and a roadmap. I want to keep it clear and not too verbose, but I also need to make sure I cover everything important. Hmm, I’ll aim for a balance between being thorough and keeping it digestible. Let’s see how I can organize this!
-You’re building something ambitious and honestly pretty cool. Let’s turn Handle into a concrete, end‑to‑end architecture you could actually build and evolve.
+Handle into a concrete, end‑to‑end architecture you could actually build and evolve.
 
 ---
 
@@ -443,3 +442,26 @@ To keep this buildable, stage it:
 ---
 
 
+# for preview channel (internal testers)
+eas update --channel preview --message "Fix handle availability and login routing"
+
+# or for production
+eas update --channel production --message "Fix handle availability and login routing"
+The only time you'd need a full eas build rebuild is if you changed:
+
+Native dependencies (package.json → new native module)
+app.json / app.config.js (bundle ID, permissions, plugins)
+Native code in ios/ or android/ folders
+
+What I did in the repo
+asterisk-config/http.conf & asterisk-config/pjsip.conf — enabled the transport-wss on 8089 with cert paths, switched the WebRTC endpoint template to use it (iOS requires TLS WebSocket; plain ws:// on 8088 will be rejected by App Transport Security on a real device).
+docker-compose.asterisk.yml — exposed 8089, wired in a cert volume mount, added comments on which ports are actually safe to forward.
+turnserver.conf — pointed the TLS cert paths at the same domain as Asterisk, so there's one cert/one DNS name for both services.
+docs/HOME_ASTERISK_DEPLOYMENT.md — the full runbook: DuckDNS setup, the registrar CNAME, exactly which ports to forward (and which not to — plain SIP/ws are bot magnets, skip them), Let's Encrypt cert issuance + auto-renewal hook, firewall/fail2ban hardening, and verification steps.
+What only you can do (I have no access to that box)
+Walk through the runbook in order — it's written as copy-pasteable commands. The two things worth flagging up front:
+
+The test SIP passwords in pjsip.conf are password123/password456/password789 — fine while it's LAN-only, but public the second 8089 is forwarded. Change them before exposing the port (the doc has the exact step).
+TURN_SECRET — make sure the value in /etc/turnserver.conf (static-auth-secret) matches what's set in Supabase's get-turn-credentials function secrets, or TURN auth will silently fail.
+Last step, once you've verified it's reachable
+Come back and I'll do the same thing I did for Supabase: eas env:set production for EXPO_PUBLIC_SIP_WEBSOCKET_URL / EXPO_PUBLIC_SIP_DOMAIN, then kick off a new build so the next TestFlight release actually has real SIP calling wired in. Don't want to push that env var and trigger a build against a server that isn't confirmed up yet — that'd just trade one "unable to reach the server" for another.

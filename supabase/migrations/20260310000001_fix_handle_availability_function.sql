@@ -52,17 +52,6 @@ BEGIN
 END;
 $$;
 
--- Create overload with 'handle' parameter name
-CREATE OR REPLACE FUNCTION public.is_handle_available(handle TEXT)
-RETURNS BOOLEAN
-LANGUAGE sql
-STABLE
-SECURITY DEFINER
-SET search_path = public
-AS $$
-  SELECT public.is_handle_available(check_handle := handle);
-$$;
-
 -- Create JSONB wrapper overload (PostgREST may pass JSON)
 CREATE OR REPLACE FUNCTION public.is_handle_available(args jsonb)
 RETURNS BOOLEAN

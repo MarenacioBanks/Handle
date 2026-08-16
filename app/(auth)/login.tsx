@@ -6,7 +6,6 @@ import {
   TouchableOpacity,
   KeyboardAvoidingView,
   Platform,
-  Alert,
   Animated,
 } from 'react-native';
 import { Colors, Spacing, Typography, BorderRadius } from '@/constants/theme';
@@ -24,6 +23,7 @@ export default function LoginScreen() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   // Network animation
   const pulse1 = useRef(new Animated.Value(0)).current;
@@ -77,15 +77,16 @@ export default function LoginScreen() {
   }, [pulse1, pulse2, pulse3]);
 
   const handleLogin = async () => {
+    setErrorMessage(null);
+
     if (!email || !password) {
-      Alert.alert('Error', 'Please enter email and password');
+      setErrorMessage('Please enter email and password');
       return;
     }
 
     if (!isSupabaseConfigured || !supabase) {
-      Alert.alert(
-        'Backend not configured',
-        `Missing: ${getMissingConfigKeys().join(', ') || 'EXPO_PUBLIC_SUPABASE_URL / EXPO_PUBLIC_SUPABASE_ANON_KEY'}`
+      setErrorMessage(
+        `Backend not configured. Missing: ${getMissingConfigKeys().join(', ') || 'EXPO_PUBLIC_SUPABASE_URL / EXPO_PUBLIC_SUPABASE_ANON_KEY'}`
       );
       return;
     }
@@ -94,19 +95,32 @@ export default function LoginScreen() {
     setIsLoading(true);
 
     try {
-      const { error } = await supabase.auth.signInWithPassword({
+      const { data, error } = await supabase.auth.signInWithPassword({
         email: email.trim(),
         password,
       });
 
       if (error) {
-        Alert.alert('Error', error.message);
+        setErrorMessage(error.message);
         return;
       }
 
-      router.replace('/(auth)/onboarding');
-    } catch {
-      Alert.alert('Error', 'Failed to sign in. Please try again.');
+      // Check if user already has a real (non-placeholder) handle
+      let hasHandle = false;
+      if (data.user) {
+        const { data: profile } = await supabase
+          .from('users')
+          .select('handle')
+          .eq('id', data.user.id)
+          .maybeSingle();
+        hasHandle = Boolean(profile?.handle && !profile.handle.startsWith('user_'));
+      }
+
+      router.replace(hasHandle ? '/(tabs)' : '/(auth)/onboarding');
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : 'Failed to sign in. Please try again.'
+      );
     } finally {
       setIsLoading(false);
     }
@@ -222,8 +236,14 @@ export default function LoginScreen() {
               onChangeText={setPassword}
               secureTextEntry
               editable={!isLoading}
+              onSubmitEditing={handleLogin}
+              returnKeyType="done"
             />
           </View>
+
+          {errorMessage ? (
+            <Text style={styles.errorText}>{errorMessage}</Text>
+          ) : null}
 
           <TouchableOpacity
             style={[styles.loginButton, isLoading && styles.loginButtonDisabled]}
@@ -262,7 +282,7 @@ export default function LoginScreen() {
           <View style={styles.oauthButtons}>
            <TouchableOpacity
             style={[styles.loginButton, styles.oauthButton, isLoading && styles.loginButtonDisabled]}
-            onPress={() => Alert.alert('Coming Soon', 'OAuth login is coming soon!')}
+            onPress={() => setErrorMessage('OAuth login is coming soon!')}
             disabled={isLoading}
           >
             <Ionicons name="logo-google" size={24} color={Colors.text} />
@@ -454,5 +474,11 @@ const styles = StyleSheet.create({
     ...Typography.body,
     color: Colors.primary,
     fontWeight: '600',
+  },
+  errorText: {
+    ...Typography.bodySmall,
+    color: '#FF4444',
+    textAlign: 'center',
+    marginBottom: Spacing.sm,
   },
 });

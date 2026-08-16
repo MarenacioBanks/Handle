@@ -6,7 +6,6 @@ import {
   TouchableOpacity,
   KeyboardAvoidingView,
   Platform,
-  Alert,
   ScrollView,
 } from 'react-native';
 import { Colors, Spacing, Typography, BorderRadius } from '@/constants/theme';
@@ -27,27 +26,29 @@ export default function SignUpScreen() {
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const handleSignUp = async () => {
+    setErrorMessage(null);
+
     if (!fullName || !email || !password || !confirmPassword) {
-      Alert.alert('Error', 'Please fill in all fields');
+      setErrorMessage('Please fill in all fields');
       return;
     }
 
     if (password !== confirmPassword) {
-      Alert.alert('Error', 'Passwords do not match');
+      setErrorMessage('Passwords do not match');
       return;
     }
 
     if (password.length < 8) {
-      Alert.alert('Error', 'Password must be at least 8 characters');
+      setErrorMessage('Password must be at least 8 characters');
       return;
     }
 
     if (!isSupabaseConfigured || !supabase) {
-      Alert.alert(
-        'Backend not configured',
-        `Missing: ${getMissingConfigKeys().join(', ') || 'EXPO_PUBLIC_SUPABASE_URL / EXPO_PUBLIC_SUPABASE_ANON_KEY'}`
+      setErrorMessage(
+        `Backend not configured. Missing: ${getMissingConfigKeys().join(', ') || 'EXPO_PUBLIC_SUPABASE_URL / EXPO_PUBLIC_SUPABASE_ANON_KEY'}`
       );
       return;
     }
@@ -67,15 +68,15 @@ export default function SignUpScreen() {
       });
 
       if (error) {
-        Alert.alert('Error', error.message);
+        setErrorMessage(error.message);
         return;
       }
 
-      // If email confirmations are enabled, the user won't have a session yet.
-      // Still allow proceeding to onboarding; the UI should indicate signed-out state if needed.
       router.replace('/(auth)/onboarding');
-    } catch {
-      Alert.alert('Error', 'Failed to create account. Please try again.');
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : 'Failed to create account. Please try again.'
+      );
     } finally {
       setIsLoading(false);
     }
@@ -164,6 +165,10 @@ export default function SignUpScreen() {
               editable={!isLoading}
             />
           </View>
+
+          {errorMessage ? (
+            <Text style={styles.errorText}>{errorMessage}</Text>
+          ) : null}
 
           <TouchableOpacity
             style={[styles.signupButton, isLoading && styles.signupButtonDisabled]}
@@ -361,5 +366,11 @@ const styles = StyleSheet.create({
     ...Typography.body,
     color: Colors.primary,
     fontWeight: '600',
+  },
+  errorText: {
+    ...Typography.bodySmall,
+    color: '#FF4444',
+    textAlign: 'center',
+    marginBottom: Spacing.sm,
   },
 });

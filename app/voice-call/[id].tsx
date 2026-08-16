@@ -5,6 +5,7 @@ import {
   TouchableOpacity,
   Animated,
   ScrollView,
+  Alert,
 } from 'react-native';
 import { Colors, Spacing, Typography, BorderRadius } from '@/constants/theme';
 import { Ionicons } from '@expo/vector-icons';
@@ -24,6 +25,9 @@ import { useSIPClient } from '@/hooks/useSIPClient';
 import { sipWebRTCBridge } from '@/lib/sip-webrtc-bridge';
 import { resolveHandleOrNull } from '@/lib/handle-resolver';
 import { logger } from '@/lib/logger';
+import { speechToTextService } from '@/lib/speech-to-text';
+import { callRecorder } from '@/lib/call-recorder';
+import { CallMediaView } from '@/components/CallMediaView';
 
 interface TranscriptEntry {
   id: string;
@@ -99,12 +103,36 @@ export default function VoiceCallScreen() {
   const [callDuration, setCallDuration] = useState(0);
   const [showTranscription, setShowTranscription] = useState(false);
   const [transcript, setTranscript] = useState<TranscriptEntry[]>([]);
+  const [isRecording, setIsRecording] = useState(false);
   const [callState, setCallState] = useState<CallState>('idle');
   const [encryptionVerified, setEncryptionVerified] = useState(false);
   const [localStream, setLocalStream] = useState<MediaStream | null>(null);
-  void encryptionVerified;
-  void localStream;
+  const [remoteStream, setRemoteStream] = useState<MediaStream | null>(null);
   const [usingSIP, setUsingSIP] = useState(false);
+  const localStreamRef = useRef<MediaStream | null>(null);
+
+  // --- Call quality metrics (polled every 3 s while connected) ---
+  const [callQuality, setCallQuality] = useState<{
+    packetLoss: number; jitter: number; rtt: number; bitrate: number;
+    qualityLabel: 'Excellent' | 'Good' | 'Fair' | 'Poor';
+  } | null>(null);
+  const [showQualityPanel, setShowQualityPanel] = useState(false);
+
+  useEffect(() => {
+    if (callState !== 'connected') return;
+
+    // Also verify encryption from real DTLS stats
+    webrtcService.verifyEncryption().then((v) => {
+      if (v) setEncryptionVerified(true);
+    });
+
+    const interval = setInterval(async () => {
+      const metrics = await webrtcService.getCallQualityMetrics();
+      setCallQuality(metrics);
+    }, 3000);
+
+    return () => clearInterval(interval);
+  }, [callState]);
 
   const pulseAnim = useRef(new Animated.Value(1)).current;
   const waveAnim1 = useRef(new Animated.Value(0)).current;
@@ -122,6 +150,35 @@ export default function VoiceCallScreen() {
     let cancelled = false;
 
     const initCall = async () => {
+      // Answering an inbound WebRTC offer takes priority over placing a new call.
+      const pendingOffer = webrtcService.getPendingOffer();
+      if (pendingOffer && pendingOffer.from_user_id === otherUserId) {
+        logger.info('[VoiceCall] Answering incoming WebRTC call from:', otherUserId);
+        setUsingSIP(false);
+
+        const stream = await webrtcService.answerCall(
+          pendingOffer,
+          (stream) => {
+            logger.debug('[VoiceCall] Remote stream received:', stream);
+            setRemoteStream(stream);
+          },
+          (state) => {
+            setCallState(state);
+            if (state === 'ended') {
+              setTimeout(() => {
+                safeBack();
+              }, 1000);
+            }
+          }
+        );
+        webrtcService.clearPendingOffer();
+        if (!cancelled) {
+          setLocalStream(stream);
+          localStreamRef.current = stream;
+        }
+        return;
+      }
+
       // Determine if this is a SIP address or Handle user ID
       const isSIPAddress = sipWebRTCBridge.isSIPAddress(otherUserId);
 
@@ -187,8 +244,9 @@ export default function VoiceCallScreen() {
       // Initialize WebRTC service
       await webrtcService.initialize(
         user.id,
-        (remoteStream) => {
-          logger.debug('[VoiceCall] Remote stream received:', remoteStream);
+        (stream) => {
+          logger.debug('[VoiceCall] Remote stream received:', stream);
+          setRemoteStream(stream);
         },
         (state) => {
           setCallState(state);
@@ -210,13 +268,17 @@ export default function VoiceCallScreen() {
         'voice',
         setCallState
       );
-      if (!cancelled) setLocalStream(stream);
+      if (!cancelled) {
+        setLocalStream(stream);
+        localStreamRef.current = stream;
+      }
     };
 
     initCall();
 
     return () => {
       cancelled = true;
+      speechToTextService.stop();
       if (usingSIP && sipCallId) {
         sipHangup().catch(console.error);
       } else {
@@ -224,7 +286,11 @@ export default function VoiceCallScreen() {
         webrtcService.endCall(setCallState);
       }
     };
-  }, [user, otherUserId, otherUserProfile, isSIPRegistered, sipCallId, sipHangup, usingSIP]);
+    // Depend on otherUserProfile?.handle (not the whole object) — useUserProfile
+    // starts null and swaps in a new object reference once its fetch resolves,
+    // which would otherwise rerun this effect (tearing down an in-flight
+    // startCall/answerCall) right as the call is being set up.
+  }, [user, otherUserId, otherUserProfile?.handle, isSIPRegistered, sipCallId, sipHangup, usingSIP]);
 
   // Sync SIP state with local state
   useEffect(() => {
@@ -248,6 +314,9 @@ export default function VoiceCallScreen() {
       // Update streams
       if (sipLocalStream) {
         setLocalStream(sipLocalStream);
+      }
+      if (sipRemoteStream) {
+        setRemoteStream(sipRemoteStream);
       }
 
       // Sync mute state
@@ -308,7 +377,7 @@ export default function VoiceCallScreen() {
     };
   }, [callState, pulseAnim, waveAnim1, waveAnim2, waveAnim3]);
 
-  // Live transcription with pulse animation
+  // Live transcription with pulse animation + real STT
   useEffect(() => {
     if (showTranscription && callState === 'connected') {
       Animated.loop(
@@ -326,17 +395,50 @@ export default function VoiceCallScreen() {
         ])
       ).start();
 
-      // TODO: Implement real speech-to-text transcription
-      // For now, show placeholder for demo
-      const initialTranscript: TranscriptEntry = {
-        id: '1',
-        speaker: otherUserProfile?.handle || 'User',
-        text: 'Live transcription will appear here...',
-        timestamp: new Date(),
-      };
-      setTranscript([initialTranscript]);
+      const myHandle = (user as any)?.user_metadata?.handle ?? 'Me';
+
+      const started = speechToTextService.start(
+        (segment) => {
+          if (!segment.isFinal) return;
+          const entry: TranscriptEntry = {
+            id: `${Date.now()}-${Math.random()}`,
+            speaker: myHandle,
+            text: segment.text,
+            timestamp: new Date(segment.timestamp),
+          };
+          setTranscript((prev) => [...prev, entry]);
+          setTimeout(() => transcriptScrollRef.current?.scrollToEnd({ animated: true }), 100);
+        },
+        (err) => {
+          logger.warn('[VoiceCall] STT error:', err);
+          if (!speechToTextService.isAvailable) {
+            const placeholder: TranscriptEntry = {
+              id: '0',
+              speaker: 'System',
+              text: 'Live transcription not supported on this platform.',
+              timestamp: new Date(),
+            };
+            setTranscript([placeholder]);
+          }
+        },
+        { continuousMode: true }
+      );
+
+      if (!started) {
+        const placeholder: TranscriptEntry = {
+          id: '0',
+          speaker: 'System',
+          text: 'Live transcription not supported on this platform.',
+          timestamp: new Date(),
+        };
+        setTranscript([placeholder]);
+      }
+    } else {
+      speechToTextService.stop();
     }
-  }, [callState, otherUserProfile, recordingPulse, showTranscription]);
+
+    return () => { speechToTextService.stop(); };
+  }, [callState, recordingPulse, showTranscription, user]);
 
   const formatDuration = (seconds: number) => {
     const mins = Math.floor(seconds / 60);
@@ -375,10 +477,42 @@ export default function VoiceCallScreen() {
     setShowTranscription(!showTranscription);
   };
 
+  const toggleRecording = () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+
+    if (!callRecorder.isAvailable) {
+      Alert.alert(
+        'Recording not available',
+        'Call recording relies on the browser MediaRecorder API and only works in Handle on the web. It isn’t available on iOS or Android yet.'
+      );
+      return;
+    }
+
+    if (isRecording) {
+      setIsRecording(false);
+      // Recording will be finalised and saved in endCall
+    } else {
+      const started = callRecorder.start(localStreamRef.current, null);
+      setIsRecording(started);
+    }
+  };
+
   const endCall = async () => {
     await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
-    const transcriptText = transcript.map(t => `${t.speaker}: ${t.text}`).join('\n');
-    
+    speechToTextService.stop();
+
+    const transcriptText = speechToTextService.fullTranscript ||
+      transcript.map(t => `${t.speaker}: ${t.text}`).join('\n');
+
+    // Stop and save recording if active
+    if (isRecording) {
+      callRecorder.stopAndSave({
+        callRecordId: null,
+        userId: user?.id ?? 'unknown',
+        transcript: transcriptText,
+      }).catch((e) => logger.warn('[VoiceCall] Recording save failed:', e));
+    }
+
     // Navigate to call summary
     router.replace({
       pathname: '/call-summary',
@@ -390,7 +524,7 @@ export default function VoiceCallScreen() {
         transcript: transcriptText,
       },
     });
-    
+
     // End the call (SIP or Handle-to-handle)
     if (usingSIP && sipCallId) {
       await sipHangup();
@@ -429,13 +563,22 @@ export default function VoiceCallScreen() {
     <View style={[styles.container, { paddingTop: insets.top, paddingBottom: insets.bottom }]}>
       <StatusBar style="light" />
 
+      {/* Remote audio — invisible, but this is what actually plays the other side's voice */}
+      <CallMediaView stream={remoteStream} audioOnly />
+
       {/* Header */}
       <View style={styles.header}>
         <TouchableOpacity onPress={() => safeBack()}>
           <Ionicons name="chevron-back" size={24} color={Colors.text} />
         </TouchableOpacity>
         <Text style={styles.callType}>Voice Call</Text>
-        <View style={{ width: 24 }} />
+        <TouchableOpacity onPress={() => setShowQualityPanel((v) => !v)}>
+          <Ionicons
+            name={encryptionVerified ? 'shield-checkmark' : 'shield-outline'}
+            size={22}
+            color={encryptionVerified ? Colors.success : Colors.textMuted}
+          />
+        </TouchableOpacity>
       </View>
 
       {/* Call Info */}
@@ -508,9 +651,70 @@ export default function VoiceCallScreen() {
           </View>
         </View>
 
-        <Text style={styles.callerName}>@SarahJ</Text>
-        <Text style={styles.callStatus}>{formatDuration(callDuration)}</Text>
+        <Text style={styles.callerName}>
+          {otherUserProfile?.full_name || (otherUserProfile?.handle ? `@${otherUserProfile.handle}` : otherUserId || 'Unknown')}
+        </Text>
+        <Text style={styles.callStatus}>
+          {callState === 'connected'
+            ? formatDuration(callDuration)
+            : callState === 'ringing'
+            ? 'Ringing...'
+            : callState === 'initiating'
+            ? 'Calling...'
+            : callState === 'ended'
+            ? 'Call ended'
+            : 'Connecting...'}
+        </Text>
       </View>
+
+      {/* Call Quality Metrics Panel */}
+      {showQualityPanel && callState === 'connected' && (
+        <BlurView intensity={60} tint="dark" style={styles.qualityPanel}>
+          <View style={styles.qualityHeader}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: Spacing.xs }}>
+              <Ionicons
+                name={encryptionVerified ? 'shield-checkmark' : 'shield-outline'}
+                size={16}
+                color={encryptionVerified ? Colors.success : Colors.textMuted}
+              />
+              <Text style={styles.qualityTitle}>
+                {encryptionVerified ? 'Encrypted (DTLS-SRTP)' : 'Encryption pending...'}
+              </Text>
+            </View>
+            <TouchableOpacity onPress={() => setShowQualityPanel(false)}>
+              <Ionicons name="close-circle" size={18} color={Colors.textSecondary} />
+            </TouchableOpacity>
+          </View>
+          {callQuality && (
+            <View style={styles.qualityGrid}>
+              <View style={styles.qualityStat}>
+                <Text style={styles.qualityValue}>
+                  {callQuality.qualityLabel}
+                </Text>
+                <Text style={styles.qualityLabel}>Quality</Text>
+              </View>
+              <View style={styles.qualityStat}>
+                <Text style={styles.qualityValue}>
+                  {Math.round(callQuality.rtt * 1000)}ms
+                </Text>
+                <Text style={styles.qualityLabel}>Latency</Text>
+              </View>
+              <View style={styles.qualityStat}>
+                <Text style={styles.qualityValue}>
+                  {callQuality.packetLoss}
+                </Text>
+                <Text style={styles.qualityLabel}>Pkt Loss</Text>
+              </View>
+              <View style={styles.qualityStat}>
+                <Text style={styles.qualityValue}>
+                  {callQuality.bitrate}kbps
+                </Text>
+                <Text style={styles.qualityLabel}>Bitrate</Text>
+              </View>
+            </View>
+          )}
+        </BlurView>
+      )}
 
       {/* Live Transcription */}
       {showTranscription && (
@@ -603,9 +807,22 @@ export default function VoiceCallScreen() {
             <Text style={styles.controlLabel}>Keypad</Text>
           </TouchableOpacity>
 
-          <TouchableOpacity style={styles.controlButton}>
-            <Ionicons name="person-add" size={28} color={Colors.text} />
-            <Text style={styles.controlLabel}>Add</Text>
+          <TouchableOpacity
+            style={[
+              styles.controlButton,
+              isRecording && styles.controlButtonRecording,
+              !callRecorder.isAvailable && styles.controlButtonDisabled,
+            ]}
+            onPress={toggleRecording}
+          >
+            <Ionicons
+              name={isRecording ? 'stop-circle' : 'radio-button-on'}
+              size={28}
+              color={isRecording ? Colors.white : Colors.text}
+            />
+            <Text style={[styles.controlLabel, isRecording && styles.controlLabelRecording]}>
+              {isRecording ? 'Stop Rec' : 'Record'}
+            </Text>
           </TouchableOpacity>
         </View>
 
@@ -759,6 +976,13 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.primary,
     borderColor: Colors.primary,
   },
+  controlButtonRecording: {
+    backgroundColor: Colors.error,
+    borderColor: Colors.error,
+  },
+  controlButtonDisabled: {
+    opacity: 0.4,
+  },
   controlLabel: {
     ...Typography.caption,
     color: Colors.text,
@@ -767,6 +991,9 @@ const styles = StyleSheet.create({
   },
   controlLabelActive: {
     color: Colors.background,
+  },
+  controlLabelRecording: {
+    color: Colors.white,
   },
   endCallButton: {
     alignSelf: 'center',
@@ -782,5 +1009,45 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.5,
     shadowRadius: 8,
     elevation: 8,
+  },
+  qualityPanel: {
+    marginHorizontal: Spacing.lg,
+    marginBottom: Spacing.md,
+    padding: Spacing.md,
+    borderRadius: BorderRadius.md,
+    backgroundColor: Colors.glassBg,
+    borderWidth: 1,
+    borderColor: Colors.success + '40',
+    overflow: 'hidden',
+  },
+  qualityHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: Spacing.sm,
+  },
+  qualityTitle: {
+    ...Typography.caption,
+    color: Colors.success,
+    fontWeight: '600',
+  },
+  qualityGrid: {
+    flexDirection: 'row',
+    justifyContent: 'space-around',
+  },
+  qualityStat: {
+    alignItems: 'center',
+  },
+  qualityValue: {
+    ...Typography.body,
+    color: Colors.text,
+    fontWeight: '700',
+    fontSize: 14,
+  },
+  qualityLabel: {
+    ...Typography.caption,
+    color: Colors.textMuted,
+    fontSize: 10,
+    marginTop: 2,
   },
 });

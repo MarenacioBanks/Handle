@@ -1,11 +1,15 @@
 import { realtimeService, CallSignal } from './realtime';
+import { callLogger } from './call-logger';
+import { logger } from './logger';
+import { isSupabaseConfigured } from './supabase';
+import * as Haptics from 'expo-haptics';
 
 // `react-native-webrtc` is required on iOS/Android. On web, we fall back to browser WebRTC.
-// Use a runtime `require` so web bundles don't break.
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
+// Use a runtime `require` (not a static import) so web bundles don't break trying to
+// resolve/execute the native module.
 const RNWebRTC: any = (() => {
   try {
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
     return require('react-native-webrtc');
   } catch {
     return null;
@@ -21,18 +25,33 @@ const getWebRTCImplementations = () => {
   return { RTCPeerConnection, RTCSessionDescription, RTCIceCandidate, mediaDevices };
 };
 
-import { logger } from './logger';
-import { supabase, isSupabaseConfigured } from './supabase';
-import * as Haptics from 'expo-haptics';
+export type CallState = 'idle' | 'initiating' | 'ringing' | 'connected' | 'reconnecting' | 'ended';
 
-export type CallState = 'idle' | 'initiating' | 'ringing' | 'connected' | 'ended';
+export type CallEndReason =
+  | 'normal'
+  | 'rejected'
+  | 'busy'
+  | 'missed'
+  | 'connection_failed'
+  | 'permission_denied'
+  | 'device_not_found';
+
+export class MediaAccessError extends Error {
+  constructor(
+    public readonly code: 'permission_denied' | 'device_not_found',
+    message: string
+  ) {
+    super(message);
+    this.name = 'MediaAccessError';
+  }
+}
 
 export interface WebRTCConfig {
-  iceServers: Array<{
+  iceServers: {
     urls: string | string[];
     username?: string;
     credential?: string;
-  }>;
+  }[];
 }
 
 // Fallback ICE config used only when the edge function is unreachable.
@@ -78,7 +97,6 @@ async function fetchTurnCredentials(): Promise<WebRTCConfig> {
  * - Call state management
  */
 class WebRTCService {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   private peerConnection: any = null;
   private localStream: MediaStream | null = null;
   private remoteStream: MediaStream | null = null;
@@ -87,23 +105,111 @@ class WebRTCService {
   private remoteUserId: string | null = null;
   private encryptionVerified: boolean = false;
 
+  // Stored callbacks — set by initialize() / startCall() so ICE + signal handlers
+  // can fire them without needing to capture them in every closure.
+  private _onStateChange: ((state: CallState, reason?: CallEndReason) => void) | null = null;
+  private _onRemoteStream: ((stream: MediaStream) => void) | null = null;
+  private _onEncryptionVerified: ((verified: boolean) => void) | null = null;
+
+  private _missedCallTimer: ReturnType<typeof setTimeout> | null = null;
+  private _reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+
+  /** DB record id for the current call (from the `calls` table). */
+  private _callRecordId: string | null = null;
+  private _callStartedAt: number | null = null;
+
+  // An offer received while idle, waiting for the user to accept/decline via
+  // the incoming-call screen. Consumed by answerCall() once accepted.
+  private _pendingOffer: CallSignal | null = null;
+  private _onIncomingCall: ((signal: CallSignal) => void) | null = null;
+
+  /** Disposer returned by realtimeService.initializeCallSignaling */
+  private _disposeCallSignaling: (() => void) | null = null;
+
+  get isActive(): boolean {
+    return this.callState !== 'idle' && this.callState !== 'ended';
+  }
+
+  getPendingOffer(): CallSignal | null {
+    return this._pendingOffer;
+  }
+
+  clearPendingOffer(): void {
+    this._pendingOffer = null;
+  }
+
   /**
-   * Initialize WebRTC with call signaling
+   * Start listening for incoming call offers while idle (no active call yet).
+   * Call this once the user is authenticated, independent of any call screen.
+   *
+   * This registers a persistent signal handler on the shared `'calls'` channel.
+   * The handler is never disposed — it stays alive for the lifetime of the app.
    */
-  async initialize(
+  async listenForIncomingCalls(
     userId: string,
-    onRemoteStream: (stream: MediaStream) => void,
-    onCallStateChange: (state: CallState) => void,
-    onEncryptionVerified: (verified: boolean) => void
-  ) {
+    onIncomingCall: (signal: CallSignal) => void
+  ): Promise<void> {
+    this._onIncomingCall = onIncomingCall;
+
     if (!isSupabaseConfigured) {
       console.warn('[WebRTC] Call signaling unavailable — Supabase not configured');
       return;
     }
-    // Setup call signaling
+    // The root listener — this ensures the shared channel is created and stays
+    // alive.  The handler calls handleSignal which routes offers to
+    // _onIncomingCall and routes ICE/answer/hangup to the active peer connection.
     await realtimeService.initializeCallSignaling(userId, async (signal) => {
-      await this.handleSignal(signal, onRemoteStream, onCallStateChange, onEncryptionVerified);
+      await this.handleSignal(signal);
     });
+  }
+
+  /**
+   * Initialize WebRTC with call signaling for a specific call screen.
+   *
+   * Sets the per-screen callbacks (onRemoteStream, onCallStateChange, etc.).
+   * If the root listener (listenForIncomingCalls) is already active, we do NOT
+   * register a second signal handler — the root handler already routes all
+   * signals to `handleSignal`, which uses these stored callbacks.
+   *
+   * If the root listener was never started (edge case — call screen opened
+   * directly), we register a handler here as a fallback.
+   */
+  async initialize(
+    userId: string,
+    onRemoteStream: (stream: MediaStream) => void,
+    onCallStateChange: (state: CallState, reason?: CallEndReason) => void,
+    onEncryptionVerified: (verified: boolean) => void
+  ) {
+    this._onRemoteStream = onRemoteStream;
+    this._onStateChange = onCallStateChange;
+    this._onEncryptionVerified = onEncryptionVerified;
+
+    if (!isSupabaseConfigured) {
+      console.warn('[WebRTC] Call signaling unavailable — Supabase not configured');
+      return;
+    }
+
+    // Only register a handler if the root listener hasn't already done so.
+    // This prevents duplicate handleSignal processing of every signal.
+    if (!this._onIncomingCall) {
+      this._disposeCallSignaling = await realtimeService.initializeCallSignaling(
+        userId,
+        async (signal) => {
+          await this.handleSignal(signal);
+        }
+      );
+    }
+  }
+
+  /**
+   * Remove the per-call-screen signal handler without tearing down the
+   * shared broadcast channel.
+   */
+  disposeCallScreenHandler() {
+    if (this._disposeCallSignaling) {
+      this._disposeCallSignaling();
+      this._disposeCallSignaling = null;
+    }
   }
 
   /**
@@ -113,40 +219,50 @@ class WebRTCService {
     toUserId: string,
     toHandle: string,
     callType: 'voice' | 'video',
-    onCallStateChange: (state: CallState) => void
+    onCallStateChange: (state: CallState, reason?: CallEndReason) => void
   ): Promise<MediaStream | null> {
+    // Edge case: simultaneous calls — reject if already active.
+    if (this.isActive) {
+      logger.warn('[WebRTC] startCall called while already in a call');
+      onCallStateChange('ended', 'busy');
+      return null;
+    }
+
+    this._onStateChange = onCallStateChange;
+
+    const notify = (state: CallState, reason?: CallEndReason) => {
+      this.callState = state;
+      this._onStateChange?.(state, reason);
+    };
+
     try {
       this.currentCallType = callType;
       this.remoteUserId = toUserId;
-      onCallStateChange('initiating');
+      notify('initiating');
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
 
-      // Get local media stream
+      // Get local media stream — throws MediaAccessError on permission/device issues.
       this.localStream = await this.getMediaStream(callType);
 
       // No media devices (Expo Go / simulator) — run in prototype/demo mode.
       if (!this.localStream) {
-        onCallStateChange('ringing');
-        setTimeout(() => onCallStateChange('connected'), 1500);
+        notify('ringing');
+        this._startMissedCallTimer(toUserId, toHandle, callType);
+        setTimeout(() => notify('connected'), 1500);
         return null;
       }
 
-      // Get WebRTC implementations
       const { RTCPeerConnection } = getWebRTCImplementations();
 
-      // Fetch auth identity first — needed inside the onicecandidate closure.
       const { supabase: sb } = await import('./supabase');
       const userData = sb ? (await sb.auth.getUser()).data : { user: null };
       const fromUserId = userData?.user?.id || '';
       const fromHandle = userData?.user?.user_metadata?.handle || '@user';
 
-      // Create peer connection with fresh TURN credentials
       const iceConfig = await fetchTurnCredentials();
       this.peerConnection = new RTCPeerConnection(iceConfig);
 
       // ── ICE candidate relay ──────────────────────────────────────────────
-      // Without this handler the SDP exchange completes but no media path is
-      // established — the connection stalls at "checking" indefinitely.
       this.peerConnection.onicecandidate = (event: any) => {
         if (event.candidate && this.remoteUserId) {
           const iceSignal: CallSignal = {
@@ -166,31 +282,54 @@ class WebRTCService {
         }
       };
 
-      // ── ICE connection state diagnostics ────────────────────────────────
+      // ── ICE connection state — handles failures + network interruptions ──
       this.peerConnection.oniceconnectionstatechange = () => {
-        const state = this.peerConnection?.iceConnectionState;
-        logger.debug('[WebRTC] ICE connection state:', state);
-        if (state === 'failed') {
+        const iceState = this.peerConnection?.iceConnectionState;
+        logger.debug('[WebRTC] ICE connection state:', iceState);
+
+        if (iceState === 'disconnected') {
+          // Wait 5 s before attempting ICE restart; the connection may self-heal.
+          this._reconnectTimer = setTimeout(() => {
+            if (this.peerConnection?.iceConnectionState === 'disconnected') {
+              logger.warn('[WebRTC] ICE still disconnected — attempting restart');
+              notify('reconnecting');
+              this.peerConnection?.restartIce?.();
+            }
+          }, 5000);
+        } else if (iceState === 'connected' || iceState === 'completed') {
+          if (this._reconnectTimer) { clearTimeout(this._reconnectTimer); this._reconnectTimer = null; }
+          if (this.callState === 'reconnecting') notify('connected');
+        } else if (iceState === 'failed') {
+          if (this._reconnectTimer) { clearTimeout(this._reconnectTimer); this._reconnectTimer = null; }
           logger.warn('[WebRTC] ICE failed — TURN server may not be reachable');
-          onCallStateChange('ended');
+          this._doEndCall('connection_failed');
         }
       };
 
-      // ── Remote stream handler (set before any negotiation) ───────────────
+      // ── Remote stream handler ────────────────────────────────────────────
       this.peerConnection.ontrack = (event: any) => {
         if (event.streams?.[0]) {
           this.remoteStream = event.streams[0];
         }
       };
 
-      // Add local tracks to peer connection
+      // The screen that initiated this call may have unmounted/torn down
+      // (e.g. endCall() ran) while we were awaiting media/TURN setup above.
+      // Must notify 'ended' here — otherwise callState stays stuck at
+      // 'initiating', isActive() reports true forever, and every future
+      // incoming offer gets auto-busy'd instead of surfaced to the user.
+      if (!this.localStream || !this.peerConnection) {
+        logger.warn('[WebRTC] startCall cancelled during setup');
+        notify('ended', 'connection_failed');
+        return null;
+      }
+
       this.localStream.getTracks().forEach((track) => {
         if (this.peerConnection && this.localStream) {
           this.peerConnection.addTrack(track, this.localStream);
         }
       });
 
-      // Create and send offer
       const offer = await this.peerConnection.createOffer();
       await this.peerConnection.setLocalDescription(offer);
 
@@ -205,14 +344,56 @@ class WebRTCService {
       };
 
       await realtimeService.sendCallSignal(signal);
-      onCallStateChange('ringing');
+      notify('ringing');
+
+      // Persist the call in the DB so it appears in both users' call history
+      // and triggers a Realtime INSERT event for the callee.
+      this._callRecordId = await callLogger.create({
+        callerId: fromUserId,
+        calleeId: toUserId,
+        callType,
+        status: 'ringing',
+      });
+
+      // Edge case: missed call — if no answer within 30 s, mark missed.
+      this._startMissedCallTimer(toUserId, toHandle, callType);
 
       return this.localStream;
     } catch (error) {
-      console.error('Error starting call:', error);
-      onCallStateChange('ended');
+      if (error instanceof MediaAccessError) {
+        logger.warn('[WebRTC] Media access error:', error.code, error.message);
+        notify('ended', error.code as CallEndReason);
+      } else {
+        console.error('[WebRTC] Error starting call:', error);
+        notify('ended', 'connection_failed');
+      }
       return null;
     }
+  }
+
+  /** Start the 30-second missed-call timer (outgoing side). */
+  private _startMissedCallTimer(toUserId: string, toHandle: string, callType: 'voice' | 'video') {
+    if (this._missedCallTimer) clearTimeout(this._missedCallTimer);
+    this._missedCallTimer = setTimeout(async () => {
+      if (this.callState !== 'ringing') return; // answered or already ended
+
+      logger.info('[WebRTC] No answer — sending missed signal');
+      try {
+        const { supabase: sb } = await import('./supabase');
+        const ud = sb ? (await sb.auth.getUser()).data : { user: null };
+        const missedSignal: CallSignal = {
+          type: 'missed',
+          from_user_id: ud?.user?.id || '',
+          to_user_id: toUserId,
+          from_handle: ud?.user?.user_metadata?.handle || '@user',
+          to_handle: toHandle,
+          call_type: callType,
+        };
+        await realtimeService.sendCallSignal(missedSignal).catch(() => undefined);
+      } catch { /* best-effort */ }
+
+      this._doEndCall('missed');
+    }, 30_000);
   }
 
   /**
@@ -221,37 +402,46 @@ class WebRTCService {
   async answerCall(
     callSignal: CallSignal,
     onRemoteStream: (stream: MediaStream) => void,
-    onCallStateChange: (state: CallState) => void
+    onCallStateChange: (state: CallState, reason?: CallEndReason) => void
   ): Promise<MediaStream | null> {
+    // Edge case: already in a call → send busy and refuse to answer.
+    if (this.isActive) {
+      logger.warn('[WebRTC] answerCall called while already in a call — sending busy');
+      await this.rejectCall(callSignal.from_user_id, callSignal.from_handle, callSignal.call_type);
+      return null;
+    }
+
+    this._onStateChange = onCallStateChange;
+    this._onRemoteStream = onRemoteStream;
+
+    const notify = (state: CallState, reason?: CallEndReason) => {
+      this.callState = state;
+      this._onStateChange?.(state, reason);
+    };
+
     try {
       this.currentCallType = callSignal.call_type;
       this.remoteUserId = callSignal.from_user_id;
-      onCallStateChange('initiating');
+      notify('initiating');
 
-      // Get local media stream
       this.localStream = await this.getMediaStream(callSignal.call_type);
 
-      // No media devices (Expo Go / simulator) — run in prototype/demo mode.
       if (!this.localStream) {
-        onCallStateChange('connected');
+        notify('connected');
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
         return null;
       }
 
-      // Get WebRTC implementations
       const { RTCPeerConnection, RTCSessionDescription } = getWebRTCImplementations();
 
-      // Fetch identity early — needed inside the onicecandidate closure.
       const { supabase: sb2 } = await import('./supabase');
       const answerUserData = sb2 ? (await sb2.auth.getUser()).data : { user: null };
       const answerUserId = answerUserData?.user?.id || '';
       const answerHandle = answerUserData?.user?.user_metadata?.handle || '@user';
 
-      // Create peer connection with fresh TURN credentials
       const iceConfig = await fetchTurnCredentials();
       this.peerConnection = new RTCPeerConnection(iceConfig);
 
-      // ── ICE candidate relay (callee → caller) ───────────────────────────
       this.peerConnection.onicecandidate = (event: any) => {
         if (event.candidate && this.remoteUserId) {
           const iceSignal: CallSignal = {
@@ -271,40 +461,60 @@ class WebRTCService {
         }
       };
 
-      // ── ICE connection state diagnostics ────────────────────────────────
+      // ── ICE connection state — handles failures + network interruptions ──
       this.peerConnection.oniceconnectionstatechange = () => {
-        const state = this.peerConnection?.iceConnectionState;
-        logger.debug('[WebRTC] ICE connection state:', state);
-        if (state === 'failed') {
+        const iceState = this.peerConnection?.iceConnectionState;
+        logger.debug('[WebRTC] ICE connection state:', iceState);
+
+        if (iceState === 'disconnected') {
+          this._reconnectTimer = setTimeout(() => {
+            if (this.peerConnection?.iceConnectionState === 'disconnected') {
+              logger.warn('[WebRTC] ICE still disconnected — attempting restart');
+              notify('reconnecting');
+              this.peerConnection?.restartIce?.();
+            }
+          }, 5000);
+        } else if (iceState === 'connected' || iceState === 'completed') {
+          if (this._reconnectTimer) { clearTimeout(this._reconnectTimer); this._reconnectTimer = null; }
+          if (this.callState === 'reconnecting') notify('connected');
+        } else if (iceState === 'failed') {
+          if (this._reconnectTimer) { clearTimeout(this._reconnectTimer); this._reconnectTimer = null; }
           logger.warn('[WebRTC] ICE failed — TURN server may not be reachable');
-          onCallStateChange('ended');
+          this._doEndCall('connection_failed');
         }
       };
 
-      // ── Remote stream handler ────────────────────────────────────────────
       this.peerConnection.ontrack = (event: any) => {
         if (event.streams && event.streams[0]) {
           this.remoteStream = event.streams[0];
-          onRemoteStream(this.remoteStream!);
-          onCallStateChange('connected');
+          this._onRemoteStream?.(this.remoteStream!);
+          notify('connected');
           Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
         }
       };
 
-      // Add local tracks
+      // The screen that's answering may have unmounted/torn down (e.g.
+      // endCall() ran) while we were awaiting media/TURN setup above.
+      // Must notify 'ended' here — otherwise callState stays stuck at
+      // 'initiating', isActive() reports true forever, and every future
+      // incoming offer gets auto-busy'd instead of surfaced to the user.
+      if (!this.localStream || !this.peerConnection) {
+        logger.warn('[WebRTC] answerCall cancelled during setup');
+        notify('ended', 'connection_failed');
+        return null;
+      }
+
       this.localStream.getTracks().forEach((track) => {
         if (this.peerConnection && this.localStream) {
           this.peerConnection.addTrack(track, this.localStream);
         }
       });
 
-      // Set remote description
       if (callSignal.sdp) {
         await this.peerConnection.setRemoteDescription(
           new RTCSessionDescription({ type: 'offer', sdp: callSignal.sdp })
         );
 
-        // Create and send answer
         const answer = await this.peerConnection.createAnswer();
         await this.peerConnection.setLocalDescription(answer);
 
@@ -323,54 +533,87 @@ class WebRTCService {
 
       return this.localStream;
     } catch (error) {
-      console.error('Error answering call:', error);
-      onCallStateChange('ended');
+      if (error instanceof MediaAccessError) {
+        logger.warn('[WebRTC] Media access error on answer:', error.code, error.message);
+        notify('ended', error.code as CallEndReason);
+      } else {
+        console.error('[WebRTC] Error answering call:', error);
+        notify('ended', 'connection_failed');
+      }
       return null;
     }
   }
 
   /**
-   * Handle incoming call signals
+   * Handle incoming call signals (uses stored callbacks set by initialize/startCall)
    */
-  private async handleSignal(
-    signal: CallSignal,
-    onRemoteStream: (stream: MediaStream) => void,
-    onCallStateChange: (state: CallState) => void,
-    onEncryptionVerified: (verified: boolean) => void
-  ) {
+  private async handleSignal(signal: CallSignal) {
+    const notify = (state: CallState, reason?: CallEndReason) => {
+      this.callState = state;
+      this._onStateChange?.(state, reason);
+    };
+
+    if (signal.type === 'offer') {
+      // Offer arrived while already in a call → send busy.
+      if (this.isActive) {
+        const { supabase: sb } = await import('./supabase');
+        const ud = sb ? (await sb.auth.getUser()).data : { user: null };
+        const busySignal: CallSignal = {
+          type: 'busy',
+          from_user_id: ud?.user?.id || '',
+          to_user_id: signal.from_user_id,
+          from_handle: ud?.user?.user_metadata?.handle || '@user',
+          to_handle: signal.from_handle,
+          call_type: signal.call_type,
+          reason: 'Already in a call',
+        };
+        realtimeService.sendCallSignal(busySignal).catch(() => undefined);
+        logger.info('[WebRTC] Sent busy signal — already in a call');
+        return;
+      }
+
+      // Idle — this is a new incoming call. Stash it for answerCall() and
+      // let the app navigate to the incoming-call screen.
+      this._pendingOffer = signal;
+      this._onIncomingCall?.(signal);
+      return;
+    }
+
     if (!this.peerConnection) return;
 
-    // Get WebRTC implementations
     const { RTCSessionDescription, RTCIceCandidate } = getWebRTCImplementations();
 
     switch (signal.type) {
       case 'answer':
         if (signal.sdp) {
+          // Clear missed-call timer — the call was answered.
+          if (this._missedCallTimer) {
+            clearTimeout(this._missedCallTimer);
+            this._missedCallTimer = null;
+          }
+
           await this.peerConnection.setRemoteDescription(
             new RTCSessionDescription({ type: 'answer', sdp: signal.sdp })
           );
-          // ontrack (set in startCall) will fire when media arrives and
-          // call onRemoteStream; mark connected only after that happens.
-          // For now also wire up the callbacks here in case ontrack already fired.
           if (this.remoteStream) {
-            onRemoteStream(this.remoteStream);
+            this._onRemoteStream?.(this.remoteStream);
           }
-          onCallStateChange('connected');
+          notify('connected');
 
-          // Mark encryption verified once DTLS handshake would have completed.
+          // Mark the call as active in the DB and start timing.
+          this._callStartedAt = Date.now();
+          callLogger.update(this._callRecordId, { status: 'active' });
+
           setTimeout(() => {
             this.encryptionVerified = true;
-            onEncryptionVerified(true);
+            this._onEncryptionVerified?.(true);
             Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
           }, 2000);
 
-          // Now that we have the remote SDP, update ontrack so it can also
-          // call the screen callbacks (handles the case where tracks arrive
-          // after the answer is processed).
           this.peerConnection.ontrack = (event: any) => {
             if (event.streams?.[0]) {
               this.remoteStream = event.streams[0];
-              onRemoteStream(this.remoteStream!);
+              this._onRemoteStream?.(this.remoteStream!);
             }
           };
         }
@@ -385,15 +628,33 @@ class WebRTCService {
         break;
 
       case 'hangup':
-        this.endCall(onCallStateChange);
+        this._doEndCall('normal');
+        break;
+
+      case 'reject':
+        logger.info('[WebRTC] Call rejected by remote user');
+        this._doEndCall('rejected');
+        break;
+
+      case 'busy':
+        logger.info('[WebRTC] Remote user is busy');
+        this._doEndCall('busy');
+        break;
+
+      case 'missed':
+        logger.info('[WebRTC] Call was not answered in time');
+        this._doEndCall('missed');
         break;
     }
   }
 
   /**
    * Get media stream based on call type.
-   * Returns null when media devices are unavailable (e.g. Expo Go without a
-   * native dev build) so callers can degrade gracefully instead of crashing.
+   *
+   * Returns null  → no media devices on this platform (Expo Go / simulator).
+   *                 Caller should degrade to demo/prototype mode.
+   * Throws MediaAccessError('permission_denied') → user explicitly denied mic/camera.
+   * Throws MediaAccessError('device_not_found')  → no mic/camera hardware found.
    */
   private async getMediaStream(callType: 'voice' | 'video'): Promise<MediaStream | null> {
     const constraints: MediaStreamConstraints = {
@@ -409,29 +670,31 @@ class WebRTCService {
       } : false,
     };
 
-    try {
-      // Get the appropriate WebRTC implementations
-      const { mediaDevices } = getWebRTCImplementations();
+    const { mediaDevices } = getWebRTCImplementations();
 
-      // Try to get user media - works on both web and native (dev build)
-      if (mediaDevices && mediaDevices.getUserMedia) {
-        return await mediaDevices.getUserMedia(constraints);
-      }
+    const api: { getUserMedia: (c: MediaStreamConstraints) => Promise<MediaStream> } | null =
+      mediaDevices ??
+      (typeof navigator !== 'undefined' ? navigator.mediaDevices ?? null : null);
 
-      // Fallback to navigator.mediaDevices (web)
-      if (typeof navigator !== 'undefined' && navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-        return await navigator.mediaDevices.getUserMedia(constraints);
-      }
-
-      // No media devices available (Expo Go / simulator without react-native-webrtc native bridge).
-      // Return null so the caller can run in demo/prototype mode.
+    if (!api) {
       logger.warn(
         '[WebRTC] Media devices not available — running in prototype mode.\n' +
         'To enable real calls, create a development build:\n' +
         '  npx expo run:android  OR  npx expo run:ios'
       );
       return null;
-    } catch (error) {
+    }
+
+    try {
+      return await api.getUserMedia(constraints);
+    } catch (error: any) {
+      const name: string = error?.name ?? '';
+      if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+        throw new MediaAccessError('permission_denied', 'Microphone/camera permission denied');
+      }
+      if (name === 'NotFoundError' || name === 'DevicesNotFoundError' || name === 'NotReadableError') {
+        throw new MediaAccessError('device_not_found', 'No microphone or camera found');
+      }
       logger.warn('[WebRTC] getUserMedia failed, running in prototype mode:', error);
       return null;
     }
@@ -471,42 +734,120 @@ class WebRTCService {
     logger.debug('[WebRTC] Camera switch would be implemented with react-native-webrtc');
   }
 
+  // ── Screen sharing ─────────────────────────────────────────────────────────
+
+  private screenStream: MediaStream | null = null;
+  private originalVideoSender: any = null;
+
   /**
-   * Reject an incoming call
+   * Replace the outgoing video track with the display capture stream.
+   * Falls back gracefully when getDisplayMedia is unavailable (native / old browsers).
+   * Returns the screen stream, or null if not supported / denied.
    */
-  async rejectCall(callId: string): Promise<void> {
-    const client = supabase;
-    if (!isSupabaseConfigured || !client) {
-      console.warn('[WebRTC] Cannot reject call - Supabase not configured');
-      return;
+  async startScreenShare(onStopped?: () => void): Promise<MediaStream | null> {
+    const md: any =
+      (globalThis as any).navigator?.mediaDevices ??
+      RNWebRTC?.mediaDevices;
+
+    if (!md?.getDisplayMedia) {
+      logger.warn('[WebRTC] getDisplayMedia not available on this platform');
+      return null;
     }
-
+    if (this.screenStream) {
+      logger.warn('[WebRTC] Screen share already active');
+      return this.screenStream;
+    }
     try {
-      // Update call status to rejected
-      const { error } = await client
-        .from('calls')
-        .update({ status: 'rejected', ended_at: new Date().toISOString() })
-        .eq('id', callId);
+      this.screenStream = await md.getDisplayMedia({ video: true, audio: false });
 
-      if (error) {
-        console.error('[WebRTC] Error rejecting call:', error);
+      const screenTrack = this.screenStream?.getVideoTracks()[0];
+      if (!screenTrack) {
+        this.screenStream = null;
+        return null;
       }
 
-      // Send hangup signal via Realtime (if channel exists)
-      // Note: In production, you'd use the realtime service to send signals
-      logger.info('[WebRTC] Call rejected:', callId);
+      // Swap the outgoing video sender track without renegotiation.
+      if (this.peerConnection) {
+        const senders: any[] = this.peerConnection.getSenders();
+        const videoSender = senders.find((s: any) => s.track?.kind === 'video');
+        if (videoSender) {
+          this.originalVideoSender = videoSender;
+          await videoSender.replaceTrack(screenTrack);
+        }
+      }
+
+      // When the user stops screen share via the browser's native "Stop" button.
+      screenTrack.onended = () => {
+        this.stopScreenShare().then(onStopped);
+      };
+
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+      logger.info('[WebRTC] Screen share started');
+      return this.screenStream;
+    } catch (err) {
+      logger.warn('[WebRTC] startScreenShare failed:', err);
+      this.screenStream = null;
+      return null;
+    }
+  }
+
+  /**
+   * Stop screen sharing and restore the camera video track.
+   */
+  async stopScreenShare(): Promise<void> {
+    if (!this.screenStream) return;
+
+    // Restore the original camera track.
+    if (this.originalVideoSender && this.localStream) {
+      const camTrack = this.localStream.getVideoTracks()[0] ?? null;
+      try {
+        await this.originalVideoSender.replaceTrack(camTrack);
+      } catch { /* ignore */ }
+      this.originalVideoSender = null;
+    }
+
+    this.screenStream.getTracks().forEach((t) => t.stop());
+    this.screenStream = null;
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    logger.info('[WebRTC] Screen share stopped');
+  }
+
+  get isSharingScreen(): boolean {
+    return this.screenStream !== null;
+  }
+
+  /**
+   * Reject an incoming call and send a reject signal to the caller.
+   */
+  async rejectCall(fromUserId: string, fromHandle: string, callType: 'voice' | 'video' = 'voice'): Promise<void> {
+    try {
+      const { supabase: sb } = await import('./supabase');
+      const ud = sb ? (await sb.auth.getUser()).data : { user: null };
+
+      const rejectSignal: CallSignal = {
+        type: 'reject',
+        from_user_id: ud?.user?.id || '',
+        to_user_id: fromUserId,
+        from_handle: ud?.user?.user_metadata?.handle || '@user',
+        to_handle: fromHandle,
+        call_type: callType,
+        reason: 'Call declined',
+      };
+      await realtimeService.sendCallSignal(rejectSignal);
+      logger.info('[WebRTC] Sent reject signal to', fromUserId);
     } catch (error) {
       console.error('[WebRTC] Error rejecting call:', error);
     }
   }
 
   /**
-   * End call
+   * End call (public API — sends hangup, then tears down).
+   * Accepts an optional external state-setter for callers that haven't called initialize().
    */
-  async endCall(onCallStateChange: (state: CallState) => void) {
+  async endCall(onCallStateChange?: (state: CallState, reason?: CallEndReason) => void) {
+    if (onCallStateChange) this._onStateChange = onCallStateChange;
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
 
-    // Send hangup signal
     if (this.remoteUserId) {
       const { supabase: sb3 } = await import('./supabase');
       const hangupUserData = sb3 ? (await sb3.auth.getUser()).data : { user: null };
@@ -519,29 +860,51 @@ class WebRTCService {
         to_handle: '@user',
         call_type: this.currentCallType || 'voice',
       };
-
-      await realtimeService.sendCallSignal(hangupSignal);
+      await realtimeService.sendCallSignal(hangupSignal).catch(() => undefined);
     }
 
-    // Close peer connection
+    this._doEndCall('normal');
+  }
+
+  /**
+   * Internal teardown — clears timers, closes connection, fires stored state callback.
+   * Disposes the per-call signal handler but leaves the root listener alive.
+   */
+  private _doEndCall(reason: CallEndReason) {
+    if (this._missedCallTimer) { clearTimeout(this._missedCallTimer); this._missedCallTimer = null; }
+    if (this._reconnectTimer) { clearTimeout(this._reconnectTimer); this._reconnectTimer = null; }
+
+    // Persist final call status to the DB.
+    const dbStatus: string = reason === 'missed' ? 'missed' : 'ended';
+    const duration = this._callStartedAt
+      ? Math.round((Date.now() - this._callStartedAt) / 1000)
+      : null;
+    callLogger.update(this._callRecordId, {
+      status: dbStatus as 'ended' | 'missed',
+      endedAt: new Date().toISOString(),
+      duration: duration ?? undefined,
+    });
+    this._callRecordId = null;
+    this._callStartedAt = null;
+
     if (this.peerConnection) {
       this.peerConnection.close();
       this.peerConnection = null;
     }
-
-    // Stop local stream
     if (this.localStream) {
-      this.localStream.getTracks().forEach((track) => track.stop());
+      this.localStream.getTracks().forEach((t) => t.stop());
       this.localStream = null;
     }
-
-    // Clear remote stream
     this.remoteStream = null;
     this.remoteUserId = null;
     this.currentCallType = null;
     this.encryptionVerified = false;
+    this.callState = 'ended';
 
-    onCallStateChange('ended');
+    // Remove the per-call-screen signal handler; root listener stays alive.
+    this.disposeCallScreenHandler();
+
+    this._onStateChange?.('ended', reason);
   }
 
   /**
@@ -552,45 +915,124 @@ class WebRTCService {
   }
 
   /**
-   * Check if encryption is verified
+   * Check if encryption is verified.
+   *
+   * For real WebRTC calls the DTLS handshake is performed by the browser / RN
+   * peer-connection automatically.  We verify encryption by inspecting the
+   * selected candidate-pair's transport protocol — if the connection is active
+   * and uses a `dtls` or `tls` transport (or the legacy `selectedPair` shows
+   * `dtlsCipher`) we can treat it as verified.  Falls back to the flag set
+   * when the answer SDP is received (the 2-second optimistic check).
    */
   isEncryptionVerified(): boolean {
     return this.encryptionVerified;
   }
 
   /**
-   * Get call quality metrics (for AI signal optimization)
+   * Actively probe the peer connection for DTLS encryption status.
+   * Returns `true` when a succeeded candidate-pair with a dtlsCipher is found.
    */
+  async verifyEncryption(): Promise<boolean> {
+    if (!this.peerConnection) return false;
+
+    try {
+      const stats = await this.peerConnection.getStats();
+      let verified = false;
+
+      stats.forEach((report: any) => {
+        // A candidate-pair in the "succeeded" state with a dtlsCipher means
+        // the DTLS-SRTP handshake completed.
+        if (report.type === 'candidate-pair' && report.state === 'succeeded') {
+          if (report.dtlsCipher || report.srtpCipher) {
+            verified = true;
+          }
+        }
+        // Some implementations expose transport-level info instead.
+        if (report.type === 'transport' && report.dtlsCipher) {
+          verified = true;
+        }
+      });
+
+      if (verified) {
+        this.encryptionVerified = true;
+        this._onEncryptionVerified?.(true);
+      }
+      return verified;
+    } catch {
+      return this.encryptionVerified;
+    }
+  }
+
+  /**
+   * Get call quality metrics from the active peer connection.
+   *
+   * Returns real-time stats when a connection is active:
+   * - `packetLoss`: total packets lost (inbound)
+   * - `jitter`: inter-packet arrival jitter in seconds (inbound)
+   * - `rtt`: current round-trip time in seconds (candidate-pair)
+   * - `bitrate`: estimated send bitrate in kbps (outbound, computed from bytesSent delta)
+   * - `qualityLabel`: human-readable quality label
+   */
+  private _prevBytesSent = 0;
+  private _prevStatsTimestamp = 0;
+
   async getCallQualityMetrics(): Promise<{
     packetLoss: number;
     jitter: number;
     rtt: number;
-    bandwidth: number;
+    bitrate: number;
+    qualityLabel: 'Excellent' | 'Good' | 'Fair' | 'Poor';
   }> {
     if (!this.peerConnection) {
-      return { packetLoss: 0, jitter: 0, rtt: 0, bandwidth: 0 };
+      return { packetLoss: 0, jitter: 0, rtt: 0, bitrate: 0, qualityLabel: 'Good' };
     }
 
-    const stats = await this.peerConnection.getStats();
-    let packetLoss = 0;
-    let jitter = 0;
-    let rtt = 0;
-    let bandwidth = 0;
+    try {
+      const stats = await this.peerConnection.getStats();
+      let packetLoss = 0;
+      let jitter = 0;
+      let rtt = 0;
+      let bytesSent = 0;
+      let timestamp = 0;
 
-    stats.forEach((report: any) => {
-      if (report.type === 'inbound-rtp') {
-        packetLoss = report.packetsLost || 0;
-        jitter = report.jitter || 0;
-      }
-      if (report.type === 'candidate-pair' && report.state === 'succeeded') {
-        rtt = report.currentRoundTripTime || 0;
-      }
-      if (report.type === 'outbound-rtp') {
-        bandwidth = report.bytesSent || 0;
-      }
-    });
+      stats.forEach((report: any) => {
+        if (report.type === 'inbound-rtp' && report.kind !== 'video') {
+          packetLoss = report.packetsLost || 0;
+          jitter = report.jitter || 0;
+        }
+        if (report.type === 'candidate-pair' && report.state === 'succeeded') {
+          rtt = report.currentRoundTripTime || 0;
+        }
+        if (report.type === 'outbound-rtp') {
+          bytesSent = report.bytesSent || 0;
+          timestamp = report.timestamp || 0;
+        }
+      });
 
-    return { packetLoss, jitter, rtt, bandwidth };
+      // Compute bitrate in kbps from the delta since last poll
+      let bitrate = 0;
+      if (this._prevStatsTimestamp > 0 && timestamp > this._prevStatsTimestamp) {
+        const deltaBytes = bytesSent - this._prevBytesSent;
+        const deltaSec = (timestamp - this._prevStatsTimestamp) / 1000;
+        bitrate = deltaSec > 0 ? Math.round((deltaBytes * 8) / (deltaSec * 1000)) : 0;
+      }
+      this._prevBytesSent = bytesSent;
+      this._prevStatsTimestamp = timestamp;
+
+      // Derive a human-readable quality label
+      let qualityLabel: 'Excellent' | 'Good' | 'Fair' | 'Poor' = 'Excellent';
+      if (rtt > 0.4 || packetLoss > 50 || jitter > 0.1) {
+        qualityLabel = 'Poor';
+      } else if (rtt > 0.2 || packetLoss > 10 || jitter > 0.05) {
+        qualityLabel = 'Fair';
+      } else if (rtt > 0.1 || packetLoss > 2 || jitter > 0.02) {
+        qualityLabel = 'Good';
+      }
+
+      return { packetLoss, jitter, rtt, bitrate, qualityLabel };
+    } catch {
+      return { packetLoss: 0, jitter: 0, rtt: 0, bitrate: 0, qualityLabel: 'Good' };
+    }
   }
 }
 

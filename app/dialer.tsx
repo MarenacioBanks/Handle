@@ -1,13 +1,15 @@
-import React, { useState } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
+import React, { useState, useCallback } from 'react';
+import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import * as Haptics from 'expo-haptics';
 
 import { Colors, Spacing, Typography, BorderRadius } from '@/constants/theme';
 import { HandleSearchBar } from '@/components/HandleSearchBar';
 import { safeBack, toChatRoute, toVoiceCallRoute, toVideoCallRoute } from '@/lib/routes';
+import { resolveHandle } from '@/lib/handle-resolver';
 
 interface SelectedUser {
   id: string;
@@ -17,13 +19,63 @@ interface SelectedUser {
   verified: boolean;
 }
 
+/** Resolved UC endpoints for the selected user */
+interface ResolvedEndpoints {
+  sipUri?: string;
+  emailAlias?: string;
+}
+
 export default function DialerScreen() {
   const insets = useSafeAreaInsets();
   const { mode } = useLocalSearchParams<{ mode?: 'chat' | 'voice' | 'video' }>();
 
   const [selectedUser, setSelectedUser] = useState<SelectedUser | null>(null);
+  const [resolvedEndpoints, setResolvedEndpoints] = useState<ResolvedEndpoints>({});
+  const [isResolving, setIsResolving] = useState(false);
 
   const highlight = mode === 'voice' ? 'voice' : mode === 'video' ? 'video' : mode === 'chat' ? 'chat' : null;
+
+  /** When a user is selected, resolve their full UC endpoints */
+  const handleSelectUser = useCallback(async (user: SelectedUser | null) => {
+    setSelectedUser(user);
+    setResolvedEndpoints({});
+
+    if (!user) return;
+
+    setIsResolving(true);
+    try {
+      const resolved = await resolveHandle(user.handle);
+      setResolvedEndpoints({
+        sipUri: resolved.endpoints.sipUri,
+        emailAlias: resolved.endpoints.emailAlias,
+      });
+    } catch (err) {
+      console.warn('[Dialer] Could not resolve endpoints:', err);
+    } finally {
+      setIsResolving(false);
+    }
+  }, []);
+
+  /** Call the selected Handle user (WebRTC/SIP transport is chosen downstream by id). */
+  const handleVoiceCall = useCallback(() => {
+    if (!selectedUser) return;
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    router.push(toVoiceCallRoute({ userId: selectedUser.id }));
+  }, [selectedUser]);
+
+  /** Video-call the selected Handle user. */
+  const handleVideoCall = useCallback(() => {
+    if (!selectedUser) return;
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    router.push(toVideoCallRoute({ userId: selectedUser.id }));
+  }, [selectedUser]);
+
+  /** Open email compose if alias is available */
+  const handleEmail = useCallback(() => {
+    if (!selectedUser || !resolvedEndpoints.emailAlias) return;
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    router.push({ pathname: '/email/[id]', params: { id: selectedUser.id, email: resolvedEndpoints.emailAlias } });
+  }, [selectedUser, resolvedEndpoints]);
 
   return (
     <View style={[styles.container, { paddingTop: insets.top, paddingBottom: insets.bottom }]}>
@@ -42,7 +94,7 @@ export default function DialerScreen() {
 
         {/* Search bar finds existing users — not for creating a new handle */}
         <HandleSearchBar
-          onSelectUser={setSelectedUser}
+          onSelectUser={handleSelectUser}
           placeholder="Search @handle..."
         />
 
@@ -55,12 +107,27 @@ export default function DialerScreen() {
                   {selectedUser.handle[0]?.toUpperCase()}
                 </Text>
               </View>
-              <View>
+              <View style={{ flex: 1 }}>
                 <Text style={styles.selectedHandle}>@{selectedUser.handle}</Text>
                 <Text style={styles.selectedName}>{selectedUser.full_name}</Text>
+                {isResolving ? (
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 2 }}>
+                    <ActivityIndicator size="small" color={Colors.primary} />
+                    <Text style={styles.endpointLabel}>Resolving endpoints…</Text>
+                  </View>
+                ) : (
+                  <View style={{ marginTop: 2 }}>
+                    {resolvedEndpoints.sipUri && (
+                      <Text style={styles.endpointLabel}>📞 {resolvedEndpoints.sipUri}</Text>
+                    )}
+                    {resolvedEndpoints.emailAlias && (
+                      <Text style={styles.endpointLabel}>📧 {resolvedEndpoints.emailAlias}</Text>
+                    )}
+                  </View>
+                )}
               </View>
             </View>
-            <TouchableOpacity onPress={() => setSelectedUser(null)} style={styles.clearBtn}>
+            <TouchableOpacity onPress={() => handleSelectUser(null)} style={styles.clearBtn}>
               <Ionicons name="close-circle" size={22} color={Colors.textMuted} />
             </TouchableOpacity>
           </View>
@@ -90,9 +157,7 @@ export default function DialerScreen() {
               highlight === 'voice' && styles.actionBtnHighlighted,
             ]}
             disabled={!selectedUser}
-            onPress={() =>
-              selectedUser && router.push(toVoiceCallRoute({ handle: selectedUser.handle }))
-            }
+            onPress={handleVoiceCall}
           >
             <Ionicons name="call-outline" size={20} color={Colors.background} />
             <Text style={styles.actionText}>Voice</Text>
@@ -105,12 +170,22 @@ export default function DialerScreen() {
               highlight === 'video' && styles.actionBtnHighlighted,
             ]}
             disabled={!selectedUser}
-            onPress={() =>
-              selectedUser && router.push(toVideoCallRoute({ handle: selectedUser.handle }))
-            }
+            onPress={handleVideoCall}
           >
             <Ionicons name="videocam-outline" size={20} color={Colors.background} />
             <Text style={styles.actionText}>Video</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[
+              styles.actionBtn,
+              (!selectedUser || !resolvedEndpoints.emailAlias) && styles.actionBtnDisabled,
+            ]}
+            disabled={!selectedUser || !resolvedEndpoints.emailAlias}
+            onPress={handleEmail}
+          >
+            <Ionicons name="mail-outline" size={20} color={Colors.background} />
+            <Text style={styles.actionText}>Email</Text>
           </TouchableOpacity>
         </View>
       </View>
@@ -215,5 +290,10 @@ const styles = StyleSheet.create({
     ...Typography.body,
     color: Colors.background,
     fontWeight: '700',
+  },
+  endpointLabel: {
+    fontSize: 11,
+    color: Colors.textMuted,
+    fontFamily: 'monospace',
   },
 });

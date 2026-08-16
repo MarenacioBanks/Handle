@@ -30,6 +30,7 @@ export function HandleInput({
     suggestions,
     selectSuggestion,
     isValid,
+    networkError,
   } = useHandleValidation(value);
 
   // Sync with parent
@@ -49,6 +50,9 @@ export function HandleInput({
     if (!validation.isValid) {
       return <Ionicons name="close-circle" size={20} color={Colors.error} />;
     }
+    if (networkError) {
+      return <Ionicons name="cloud-offline-outline" size={20} color={Colors.warning} />;
+    }
     if (availability?.available) {
       return <Ionicons name="checkmark-circle" size={20} color={Colors.success} />;
     }
@@ -65,6 +69,13 @@ export function HandleInput({
     }
     if (isChecking) {
       return <Text style={styles.checkingText}>Checking availability...</Text>;
+    }
+    if (networkError) {
+      return (
+        <Text style={styles.warningText}>
+          Can't reach server — availability check skipped. Handle uniqueness will be verified on save.
+        </Text>
+      );
     }
     if (availability?.available) {
       return <Text style={styles.successText}>@{handle} is available!</Text>;
@@ -181,6 +192,10 @@ const styles = StyleSheet.create({
   checkingText: {
     ...Typography.caption,
     color: Colors.textMuted,
+  },
+  warningText: {
+    ...Typography.caption,
+    color: Colors.warning,
   },
   reservationText: {
     ...Typography.caption,

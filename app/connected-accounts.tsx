@@ -159,6 +159,8 @@ const cardStyles = StyleSheet.create({
 
 // ─── Main Screen ──────────────────────────────────────────────────────────────
 
+type ServiceType = 'email' | 'social_media';
+
 type ActiveModal =
   | 'phone'
   | 'add-email'
@@ -192,14 +194,14 @@ export default function ConnectedAccounts() {
   const [pendingOAuthService, setPendingOAuthService] = useState('');
   const [manualIdentifier, setManualIdentifier] = useState('');
   const [manualSaving, setManualSaving] = useState(false);
-  const [manualType, setManualType] = useState<'email' | 'social'>('email');
+  const [manualType, setManualType] = useState<ServiceType>('email');
 
   const emailServices = services.filter((s) => s.service_type === 'email');
-  const socialServices = services.filter((s) => s.service_type === 'social');
+  const socialServices = services.filter((s) => s.service_type === 'social_media');
 
   // ── OAuth helper ──────────────────────────────────────────────────────────
   const connectOAuth = async (
-    serviceType: 'email' | 'social',
+    serviceType: ServiceType,
     serviceName: string,
     serviceId: string
   ) => {
@@ -628,7 +630,7 @@ export default function ConnectedAccounts() {
               <TouchableOpacity
                 key={platform.id}
                 style={styles.providerRow}
-                onPress={() => connectOAuth('social', platform.name, platform.id)}
+                onPress={() => connectOAuth('social_media', platform.name, platform.id)}
               >
                 <Ionicons name={platform.icon} size={22} color={Colors.primary} />
                 <Text style={styles.providerText}>{platform.name}</Text>

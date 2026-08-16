@@ -19,6 +19,7 @@ import { useState, useRef, useEffect } from 'react';
 import { HandleInput } from '@/components/HandleInput';
 import { useUser } from '@/hooks/useUser';
 import { handleRegistry } from '@/lib/handle-registry';
+import { validateHandleFormat } from '@/lib/handle-validation';
 import { supabase } from '@/lib/supabase';
 import { BlurView } from 'expo-blur';
 import * as Haptics from 'expo-haptics';
@@ -469,18 +470,16 @@ export default function OnboardingScreen() {
         <TouchableOpacity
           style={[
             styles.primaryButton,
-            (!isHandleValid ||
-              !handle ||
-              isReserving ||
+            (!handle ||
+              !validateHandleFormat(handle).isValid ||
               isClaiming ||
               (!user?.id && (!email.trim() || !password || (authMode === 'signup' && !fullName.trim())))) &&
               styles.primaryButtonDisabled,
           ]}
           onPress={claimHandle}
           disabled={
-            !isHandleValid ||
             !handle ||
-            isReserving ||
+            !validateHandleFormat(handle).isValid ||
             isClaiming ||
             (!user?.id && (!email.trim() || !password || (authMode === 'signup' && !fullName.trim())))
           }

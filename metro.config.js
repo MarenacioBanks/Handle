@@ -26,7 +26,8 @@ config.resolver = {
   // Fix for react-native-svg module resolution
   sourceExts: [...(config.resolver.sourceExts || []), 'svg'],
   resolverMainFields: ['react-native', 'browser', 'main'],
-  // Deduplicate event-target-shim to silence react-native-webrtc warning
+  // Avoid bundler pulling a nested event-target-shim from react-native-webrtc.
+  // This removes the "exports" subpath warning on web.
   extraNodeModules: {
     'event-target-shim': path.resolve(__dirname, 'node_modules/event-target-shim'),
   },

@@ -60,3 +60,11 @@ export function toDialerRoute(mode?: 'chat' | 'voice' | 'video'): Href {
   }
   return { pathname: '/dialer' };
 }
+
+export function toEmailRoute(params: { userId: string; email: string }): Href {
+  return { pathname: '/email/[id]', params: { id: params.userId, email: params.email } };
+}
+
+export function toInboxRoute(): Href {
+  return { pathname: '/inbox' };
+}

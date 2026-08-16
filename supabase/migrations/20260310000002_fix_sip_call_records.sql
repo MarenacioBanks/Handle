@@ -1,7 +1,3 @@
-te_path>
-c:/Users/ether/Downloads/HandleV5/supabase/migrations/20260310000002_fix_sip_call_records.sql
-</absolute_path>
-<parameter name="content">
 -- Fix: SIP Call Records with proper dependency handling
 -- This migration creates sip_call_records only after users table exists
 

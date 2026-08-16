@@ -17,23 +17,26 @@ version: '3.8'
 
 services:
   asterisk:
-    image: asterisk/asterisk:20-current
+    image: andrius/asterisk:20
     container_name: asterisk-handle
     restart: unless-stopped
     
     ports:
-      # WebSocket (HTTP)
+      # WebSocket (HTTP) - LAN/dev only, do not forward on the router
       - "8088:8088"
-      
-      # WebSocket Secure (HTTPS) - uncomment when SSL configured
-      # - "8089:8089"
-      
-      # SIP (UDP) - for debugging/traditional SIP clients
+
+      # WebSocket Secure (WSS) - this is what the shipped iOS app connects to
+      - "8089:8089"
+
+      # SIP (UDP) - only needed for raw SIP clients / a PSTN gateway, not
+      # required for Handle-to-Handle WebRTC calls. Leave unforwarded unless
+      # you need it — it's the most heavily bot-scanned port on the internet.
       - "5060:5060/udp"
-      
-      # RTP Media Ports
+
+      # RTP Media Ports (must match rtp.conf rtpstart/rtpend and the router's
+      # forwarded range)
       - "10000-10100:10000-10100/udp"
-    
+
     volumes:
       # Mount configuration files
       - ./asterisk-config/http.conf:/etc/asterisk/http.conf:ro
@@ -41,14 +44,15 @@ services:
       - ./asterisk-config/extensions.conf:/etc/asterisk/extensions.conf:ro
       - ./asterisk-config/rtp.conf:/etc/asterisk/rtp.conf:ro
       - ./asterisk-config/logger.conf:/etc/asterisk/logger.conf:ro
-      
+
       # Data directories (persistent)
       - asterisk-recordings:/var/spool/asterisk/monitor
       - asterisk-voicemail:/var/spool/asterisk/voicemail
       - asterisk-logs:/var/log/asterisk
-      
-      # SSL certificates (if needed)
-      # - ./asterisk-config/keys:/etc/asterisk/keys:ro
+
+      # Let's Encrypt cert for voip.handle.app (fullchain.pem + privkey.pem),
+      # copied here by the renewal deploy-hook. See docs/HOME_ASTERISK_DEPLOYMENT.md.
+      - ./asterisk-config/keys:/etc/asterisk/keys:ro
     
     environment:
       - TZ=America/New_York

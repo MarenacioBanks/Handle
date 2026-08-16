@@ -7,7 +7,7 @@ Your Supabase project is now fully configured and ready for development!
 ### ✅ Completed Tasks
 
 1. **Supabase CLI Installed** - Available via `npx supabase`
-2. **Project Linked** - Connected to project ref: `ryvrueyqhzqblecqgddy`
+2. **Project Linked** - Connected to project ref: `faqdeysiinxdnfgkaarc`
 3. **Migrations Directory Created** - `supabase/migrations/` with all SQL files organized
 4. **Migration History Synced** - All 6 migrations marked as applied:
    - `20260207000001_supabase_setup.sql`

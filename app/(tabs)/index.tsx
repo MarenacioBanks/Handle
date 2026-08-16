@@ -187,18 +187,33 @@ export default function CommandCenter() {
           )}
         </BlurView>
 
-        {/* Email — not yet supported */}
+        {/* Email */}
         <BlurView intensity={20} tint="dark" style={styles.glassCard}>
           <View style={styles.cardHeader}>
-            <Text style={styles.cardTitle}>EMAIL ACTIVITY</Text>
+            <Text style={styles.cardTitle}>EMAIL</Text>
+            <TouchableOpacity onPress={() => router.push('/inbox')}>
+              <Text style={styles.viewAllText}>Open Inbox</Text>
+            </TouchableOpacity>
           </View>
-          <View style={styles.unsupportedBox}>
-            <Ionicons name="mail-outline" size={28} color={Colors.textMuted} />
-            <Text style={styles.unsupportedTitle}>Email not yet available</Text>
-            <Text style={styles.unsupportedBody}>
-              Email integration is planned for a future release. Check back soon.
-            </Text>
-          </View>
+          {user?.email_alias ? (
+            <TouchableOpacity
+              style={styles.activityItem}
+              onPress={() => router.push('/inbox')}
+            >
+              <View style={styles.activityIcon}>
+                <Ionicons name="mail" size={20} color={Colors.primary} />
+              </View>
+              <View style={styles.activityContent}>
+                <Text style={styles.activityHandle}>{user.email_alias}</Text>
+                <Text style={styles.activityText}>Tap to view your inbox</Text>
+              </View>
+              <Ionicons name="chevron-forward" size={16} color={Colors.textMuted} />
+            </TouchableOpacity>
+          ) : (
+            <View style={{ paddingVertical: Spacing.md, alignItems: 'center' }}>
+              <Text style={styles.emptyText}>Claim a handle to get your email address</Text>
+            </View>
+          )}
         </BlurView>
 
         {/* Handle Stream */}

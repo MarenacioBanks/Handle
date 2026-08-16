@@ -12,6 +12,7 @@ export function useHandleValidation(initialHandle: string = '') {
   const [availability, setAvailability] = useState<HandleAvailabilityResult | null>(null);
   const [isChecking, setIsChecking] = useState(false);
   const [suggestions, setSuggestions] = useState<string[]>([]);
+  const [networkError, setNetworkError] = useState(false);
 
   // Debounce timer
   useEffect(() => {
@@ -19,6 +20,7 @@ export function useHandleValidation(initialHandle: string = '') {
       setValidation({ isValid: false, error: 'Handle is required' });
       setAvailability(null);
       setSuggestions([]);
+      setNetworkError(false);
       return;
     }
 
@@ -29,22 +31,28 @@ export function useHandleValidation(initialHandle: string = '') {
     if (!formatValidation.isValid) {
       setAvailability(null);
       setSuggestions([]);
+      setNetworkError(false);
       return;
     }
 
     // Debounce availability check
     const timer = setTimeout(async () => {
       setIsChecking(true);
+      setNetworkError(false);
       try {
         const result = await handleRegistry.checkAvailability(handle);
         setAvailability(result);
-        if (!result.available && result.suggestions) {
+        if (result.networkError) {
+          setNetworkError(true);
+          setSuggestions([]);
+        } else if (!result.available && result.suggestions) {
           setSuggestions(result.suggestions);
         } else {
           setSuggestions([]);
         }
       } catch (error) {
         console.error('Error checking handle availability:', error);
+        setNetworkError(true);
       } finally {
         setIsChecking(false);
       }
@@ -69,6 +77,9 @@ export function useHandleValidation(initialHandle: string = '') {
     isChecking,
     suggestions,
     selectSuggestion,
-    isValid: validation.isValid && availability?.available === true,
+    networkError,
+    // Allow submission when: format is valid AND handle isn't explicitly taken.
+    // When networkError is true, allow submission — server enforces uniqueness on save.
+    isValid: validation.isValid && (networkError || availability?.available !== false),
   };
 }

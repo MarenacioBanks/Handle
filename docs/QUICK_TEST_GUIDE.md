@@ -116,7 +116,7 @@ Option B: Call a friend
 
 After testing, you should have verified:
 
-- [ ] Registration shows "REGISTERED" status
+- [x] Registration shows "REGISTERED" status
 - [ ] Echo test call connects
 - [ ] You hear your voice echoed back
 - [ ] Audio is clear
